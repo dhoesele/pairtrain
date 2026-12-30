@@ -1,0 +1,3 @@
+include examples/tiny.en examples/tiny.de examples/custom.toml examples/smoke.toml
+include examples/weighted.toml examples/extra.tsv
+include docs/training.md

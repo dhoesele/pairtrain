@@ -1,0 +1,4 @@
+# Use with --preset tiny --mode custom for a bounded training test.
+[training]
+max_steps = 2000
+validation_interval = 200

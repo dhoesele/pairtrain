@@ -1,0 +1,13 @@
+# Paths are relative to this file.
+[data]
+from = "en"
+to = "de"
+
+[[sources]]
+source = "tiny.en"
+target = "tiny.de"
+weight = 1
+
+[[sources]]
+pairs = "extra.tsv"
+weight = 3

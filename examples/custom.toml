@@ -1,0 +1,15 @@
+[model]
+encoder_layers = 4
+decoder_layers = 3
+hidden_size = 256
+heads = 4
+feed_forward_size = 1024
+
+[training]
+batch_tokens = 2048
+learning_rate = 0.0005
+max_steps = 30000
+validation_interval = 1000
+
+[export]
+precision = "int8"
