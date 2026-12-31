@@ -83,6 +83,28 @@ custom settings and GPU requirements.
 The exported package is in the run's `dist/` directory.
 Use `pairtrain translate` with trusted packages, one sentence per argument.
 
+### Run a benchmark and resume training
+
+The [benchmark example](examples/benchmark.toml) uses the 16 training pairs
+and a separate eight-pair validation set. It warms up the Noam schedule for
+24 updates, saves every 20 updates and averages the three checkpoints with
+the lowest validation perplexity. Try it on CPU, then extend the run.
+
+```sh
+pairtrain train --config examples/benchmark.toml --run runs/benchmark
+pairtrain train --resume runs/benchmark --max-steps 240 --run runs/extended
+```
+
+For an interrupted run, omit `--max-steps` to continue to the original target.
+Pairtrain keeps the last **10** checkpoints by default. It reuses the saved
+tokenizer, prepared data and optimizer in a new run directory. Keep the whole
+original run for [recovery](docs/training.md#recover-a-run).
+
+On a supported GPU, add `--device cuda --mixed-precision fp16` or
+`--device cuda --mixed-precision bf16` to the first command. The
+[training guide](docs/training.md#benchmark-settings) covers training precision,
+warmup, SentencePiece sampling, digit splitting and checkpoint selection.
+
 ### Train on several datasets
 
 Put the paths in one TOML file. Each `[[sources]]` table adds a dataset for

@@ -57,6 +57,23 @@ def process_corpus(corpora, filters, report, *, threads=1, **options):
         raise ValueError(result["error"])
 
 
+def process_validation(corpora, filters, report, *, threads, aligned=None, clean=None):
+    """Audit the entire external holdout with its own row numbers and duplicate index."""
+    if not corpora:
+        return
+    report.validation = Report()
+    try:
+        process_corpus(corpora, filters, report.validation, threads=threads, aligned=aligned)
+    except DATA_ERRORS as exc:
+        raise ValueError(f"External validation data: {exc}") from exc
+    if clean is None:  # check reports empty inputs and rejected rows via its exit status
+        return
+    if not report.validation.kept:
+        raise ValueError("No usable external validation pairs.")
+    if report.validation.reasons and not clean:
+        raise ValueError("Unsafe rows in external validation data. Fix them or use --clean.")
+
+
 def _worker():
     job = json.load(sys.stdin)
     corpora = []

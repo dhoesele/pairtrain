@@ -140,6 +140,7 @@ class Report:
     examples: list = field(default_factory=list)
     limited: bool = False
     sources: list[SourceReport] = field(default_factory=list)
+    validation: Report | None = None
 
     def reject(self, row, reason, side="pair", detail="", *, source_index=0):
         self.reasons[reason] += 1
@@ -155,9 +156,12 @@ class Report:
             self.examples.append(example)
 
     def summary(self):
-        return dict(rows=self.rows, kept=self.kept, rejected=self.rows - self.kept,
-                    reasons=dict(self.reasons), examples=self.examples, limited=self.limited,
-                    sources=[s.summary(i) for i, s in enumerate(self.sources, 1)])
+        result = dict(rows=self.rows, kept=self.kept, rejected=self.rows - self.kept,
+                      reasons=dict(self.reasons), examples=self.examples, limited=self.limited,
+                      sources=[s.summary(i) for i, s in enumerate(self.sources, 1)])
+        if self.validation is not None:
+            result["validation"] = self.validation.summary()
+        return result
 
     def training_sources(self, *, tokenized):
         counts = [s.splits["train"] if tokenized else s.kept for s in self.sources]

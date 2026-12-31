@@ -1,8 +1,8 @@
-"""Conservative admission checks for Pairtrain's FP32 Eole Transformer."""
+"""Conservative admission checks for Pairtrain's Eole Transformer."""
 import gc
 
 from .hardware import training_gpu
-from .settings import bucket_size
+from .settings import SAMPLE_BYTES, bucket_size, compute_dtype
 
 MIB = 1024 ** 2
 RESERVE_PERCENT = 15
@@ -41,6 +41,10 @@ def _costs(plan, device):
         "logits and loss": 3 * 4 * padded * (pieces + 1),
         "queued batches": 32 * padded * (t["accumulation"] + 1),
     }
+    if t["mixed_precision"]:
+        # Autocast retains FP32 weights, gradients and optimizer state. Keep
+        # the upper bound for activations and allow cached low-precision weights.
+        training["autocast weight cache"] = count * 2
     # Budget 128 bytes per Python token and 2 KiB per example in the active bucket.
     bucket = bucket_size(plan)
     example_bytes = 2048 + 2 * length * 128
@@ -49,8 +53,10 @@ def _costs(plan, device):
         "host workspace": 256 * MIB + plan.get("threads", 4) * 16 * MIB,
     }
     # The training iterator still owns its bucket while validation runs.
-    valid = plan.get("counts", {}).get("valid", 0)
-    if "counts" not in plan and plan["mode"] != "demo" and (plan["pairs"] or 0) >= 500:
+    if "counts" not in plan and plan["sentencepiece"]["sample_bytes"] > SAMPLE_BYTES:
+        host["expanded tokenizer sample"] = plan["sentencepiece"]["sample_bytes"] - SAMPLE_BYTES
+    valid = plan.get("counts", {}).get("valid", plan.get("validation", {}).get("kept", 0))
+    if not valid and "counts" not in plan and plan["mode"] != "demo" and (plan["pairs"] or 0) >= 500:
         valid = (plan["pairs"] + 99) // 100
     if valid:
         host["validation bucket"] = min(bucket, valid) * example_bytes
@@ -120,6 +126,21 @@ def calculation(plan):
 
 def check_memory(plan, system, device, peak=0):
     """Fail closed before constructing a trainer. No device or preset substitutions."""
+    if plan.get("resume", {}).get("export_only"):
+        # No resident optimizer, gradients or training activations. Allow for
+        # FP32 weights, the converter, serialization and the CPU translation probe.
+        count = parameters(plan["model"], plan["pieces"])
+        positions = 2 * 5000 * plan["model"]["hidden_size"]
+        parts = {"model conversion and inference": 16 * (count + positions),
+                 "host workspace": 256 * MIB + plan["threads"] * 16 * MIB}
+        cost = _budget(parts, system["ram"]["usable_bytes"])
+        plan.update(system=system, parameters=count, memory={"RAM": cost})
+        if not cost["fits"]:
+            plan["admitted"] = False
+            raise ValueError(f"Insufficient RAM for export. Required {_mib(cost['required_bytes'])}, "
+                             f"budget {_mib(cost['budget_bytes'])}.")
+        return
+    compute_dtype(plan["training"], device)
     count, costs = _costs(plan, device)
     available = {"RAM": system["ram"]["usable_bytes"]}
     if device == "cuda":

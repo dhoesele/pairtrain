@@ -28,22 +28,84 @@ PRESETS = {
 }
 DEMO = Preset(0, 1, 1, 64, 2, 512, 1, 1, 400, 0)
 TIERS = tuple(p[:5] for p in PRESETS.values())
+SAMPLE_PAIRS = 100_000
+SAMPLE_BYTES = 32 * 1024 * 1024
+
+
+def _positive_int(value):
+    return type(value) is int and value > 0
+
+
+def _positive_number(value):
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
+
+
 FIELDS = {
-    "model": {"encoder_layers", "decoder_layers", "hidden_size", "heads", "feed_forward_size"},
-    "training": {"batch_tokens", "learning_rate", "max_steps", "validation_interval",
-                 "seed", "max_length", "vocab_size", "dropout", "accumulation", "early_stopping"},
-    "export": {"precision"},
+    "model": {
+        "encoder_layers": _positive_int,
+        "decoder_layers": _positive_int,
+        "hidden_size": _positive_int,
+        "heads": _positive_int,
+        "feed_forward_size": _positive_int,
+    },
+    "training": {
+        "batch_tokens": _positive_int,
+        "accumulation": _positive_int,
+        "max_length": _positive_int,
+        "vocab_size": _positive_int,
+        "seed": lambda n: _positive_int(n) and n < 2**32,
+        "dropout": lambda p: type(p) in (int, float) and 0 <= p < 1,
+        "mixed_precision": lambda v: type(v) is bool or v in ("fp16", "bf16"),
+        "learning_rate": _positive_number,
+        "schedule": lambda v: v in ("none", "noam"),
+        "warmup_steps": _positive_int,
+        "max_steps": _positive_int,
+        "validation_interval": _positive_int,
+        "early_stopping": lambda n: type(n) is int and n >= 0,
+        "keep_checkpoints": _positive_int,
+        "average_checkpoints": _positive_int,
+        "checkpoint_selection": lambda v: v in ("best", "last"),
+    },
+    "sentencepiece": {
+        "sample_pairs": _positive_int,
+        "sample_bytes": _positive_int,
+        "split_digits": lambda v: type(v) is bool,
+        "nbest_size": lambda n: type(n) is int and (n in (-1, 0) or 2 <= n <= 512),
+        "alpha": _positive_number,
+    },
+    "export": {
+        "precision": lambda v: v in ("float32", "int8"),
+    },
 }
 
 
-def _validate_sources(sources):
+def _validate_fields(section, fields):
+    rules = FIELDS.get(section)
+    if rules is None or not isinstance(fields, dict):
+        raise ValueError(f"Unknown configuration section: {section}")
+    for key, value in fields.items():
+        validate = rules.get(key)
+        if validate is None:
+            raise ValueError(f"Unknown key: {section}.{key}")
+        if not validate(value):
+            raise ValueError(f"Invalid value for {section}.{key}: {value!r}")
+
+
+def _validate_direction(fields):
+    if (not isinstance(fields, dict) or set(fields) != {"from", "to"}
+            or not all(isinstance(code, str) and LANG.fullmatch(code) for code in fields.values())
+            or fields["from"].lower() == fields["to"].lower()):
+        raise ValueError("[data] requires exactly two distinct language codes, from and to.")
+
+
+def _validate_sources(sources, section):
     if not isinstance(sources, list) or not sources:
-        raise ValueError("Provide at least one [[sources]] table.")
+        raise ValueError(f"Provide at least one [[{section}]] table.")
     for index, entry in enumerate(sources, 1):
-        label = f"sources[{index}]"
+        label = f"{section}[{index}]"
         if not isinstance(entry, dict):
-            raise ValueError(f"{label} must be a [[sources]] table.")
-        keys = entry.keys() - {"weight"}
+            raise ValueError(f"{label} must be a [[{section}]] table.")
+        keys = entry.keys() - ({"weight"} if section == "sources" else set())
         unknown = keys - {"source", "target", "pairs", "zip"}
         if unknown:
             raise ValueError(f"Unknown key: {label}.{min(unknown)}")
@@ -55,8 +117,7 @@ def _validate_sources(sources):
                 raise ValueError(f"{label}.{key} must be a nonempty local file path.")
         if "zip" in entry and Path(entry["zip"]).suffix.lower() != ".zip":
             raise ValueError(f"{label}.zip must name a .zip file.")
-        weight = entry.get("weight", 1)
-        if type(weight) is not int or weight < 1:
+        if not _positive_int(entry.get("weight", 1)):
             raise ValueError(f"{label}.weight must be a positive integer.")
 
 
@@ -66,32 +127,22 @@ def overrides(path):
     with path.open("rb") as stream:
         values = tomllib.load(stream)
     for section, fields in values.items():
-        if section == "sources":
-            _validate_sources(fields)
-            continue
-        if section == "data":
-            if (not isinstance(fields, dict) or set(fields) != {"from", "to"}
-                    or not all(isinstance(code, str) and LANG.fullmatch(code) for code in fields.values())
-                    or fields["from"].lower() == fields["to"].lower()):
-                raise ValueError("[data] requires exactly two distinct language codes, from and to.")
-            continue
-        if section not in FIELDS or not isinstance(fields, dict):
-            raise ValueError(f"Unknown configuration section: {section}")
-        for key, value in fields.items():
-            name = f"{section}.{key}"
-            if key not in FIELDS[section]:
-                raise ValueError(f"Unknown key: {name}")
-            if key == "precision":
-                valid = value in ("float32", "int8")
-            elif key == "early_stopping":
-                valid = type(value) is int and value >= 0
-            elif key in ("learning_rate", "dropout"):
-                valid = type(value) in (float, int) and math.isfinite(value)
-                valid = valid and (0 <= value < 1 if key == "dropout" else value > 0)
-            else:
-                valid = type(value) is int and value > 0
-            if not valid:
-                raise ValueError(f"Invalid value for {name}: {value!r}")
+        match section:
+            case "data":
+                _validate_direction(fields)
+            case "sources" | "validation":
+                if section == "validation" and isinstance(fields, dict):
+                    fields = values[section] = [fields]
+                _validate_sources(fields, section)
+            case _:
+                _validate_fields(section, fields)
+
+    training = values.get("training", {})
+    if "warmup_steps" in training and training.get("schedule") != "noam":
+        raise ValueError('training.warmup_steps requires schedule = "noam".')
+    sp = values.get("sentencepiece", {})
+    if "alpha" in sp and sp.get("nbest_size") == 0:
+        raise ValueError("sentencepiece.alpha requires sampling (nbest_size = -1 or at least 2).")
     return values
 
 
@@ -106,10 +157,20 @@ def input_corpora(config, path, files, pairs, src, tgt):
         return (Corpus.resolve(files, pairs, src, tgt),)
     if files or pairs:
         raise ValueError("Use either [[sources]] or command-line files/--pairs, not both.")
+    return _configured_corpora(config["sources"], "sources", path, src, tgt)
 
+
+def validation_corpora(config, path, corpus):
+    """Validation inherits the training direction, including for TSV and ZIP."""
+    if "validation" not in config:
+        return ()
+    return _configured_corpora(config["validation"], "validation", path, corpus.src, corpus.tgt)
+
+
+def _configured_corpora(entries, section, path, src, tgt):
     base = path.absolute().parent
     corpora = []
-    for index, entry in enumerate(config["sources"], 1):
+    for index, entry in enumerate(entries, 1):
         try:
             paths = [base / Path(entry[key]).expanduser() for key in ("source", "target", "zip")
                      if key in entry]
@@ -119,7 +180,7 @@ def input_corpora(config, path, files, pairs, src, tgt):
                 raise ValueError("All sources must use the same language direction.")
             corpora.append(corpus)
         except DATA_ERRORS as exc:
-            raise ValueError(f"sources[{index}]: {exc}") from exc
+            raise ValueError(f"{section}[{index}]: {exc}") from exc
     return tuple(corpora)
 
 
@@ -151,6 +212,15 @@ def choose_preset(pairs):
     return next(name for name in reversed(PRESETS) if pairs >= PRESETS[name].minimum)
 
 
+def compute_dtype(training, device):
+    precision = training.get("mixed_precision", False)
+    if precision is True:
+        precision = "fp16"
+    if precision == "fp16" and device != "cuda":
+        raise ValueError("FP16 mixed precision requires --device cuda. CPU training supports BF16 or FP32.")
+    return precision or "fp32"
+
+
 def resolve(mode, pairs, config, tokens=None, *, preset=None, valid=None):
     """Resolve settings using the smallest compatible preset until the pair count is known."""
     if pairs is not None and pairs < 1:
@@ -164,19 +234,34 @@ def resolve(mode, pairs, config, tokens=None, *, preset=None, valid=None):
     model = architecture(spec, model_fields)
 
     training = dict(batch_tokens=256 if demo else 2048,
-                    learning_rate=0.003 if demo else 0.0005,
+                    mixed_precision=False, schedule="none", keep_checkpoints=10,
+                    average_checkpoints=1, checkpoint_selection="best",
                     seed=17, max_length=256, dropout=0.0 if demo else 0.1,
                     accumulation=spec.accumulation, vocab_size=spec.vocab_size,
                     early_stopping=spec.patience)
     training.update(config.get("training", {}))
+    if training["mixed_precision"] is True:
+        training["mixed_precision"] = "fp16"
+    if training["schedule"] == "noam":
+        training.setdefault("warmup_steps", 4000)
+        training.setdefault("learning_rate", 1.0)
+    else:
+        training.setdefault("learning_rate", 0.003 if demo else 0.0005)
+    if training["average_checkpoints"] > training["keep_checkpoints"]:
+        raise ValueError("training.average_checkpoints cannot exceed training.keep_checkpoints.")
     # Eole's sinusoidal table has 5,000 positions. Reserve room for BOS/EOS.
     if not 3 <= training["max_length"] <= 5000:
         raise ValueError("max_length must be between 3 and 5000 including special tokens.")
     if training["batch_tokens"] < training["max_length"]:
         raise ValueError("batch_tokens must cover at least one max_length sequence.")
     precision = config.get("export", {}).get("precision", "float32" if demo else "auto")
+    sp = dict(sample_pairs=SAMPLE_PAIRS, sample_bytes=SAMPLE_BYTES, split_digits=False)
+    sp.update(config.get("sentencepiece", {}))
+    sp.setdefault("nbest_size", -1 if "alpha" in sp else 0)
+    if sp["nbest_size"]:
+        sp.setdefault("alpha", 0.1)
     plan = dict(mode=mode, preset=name, pairs=pairs, model=model, training=training,
-                export=dict(precision=precision))
+                sentencepiece=sp, export=dict(precision=precision))
     if pairs is None:
         return plan
     batch = training["batch_tokens"] * training["accumulation"]
@@ -184,11 +269,12 @@ def resolve(mode, pairs, config, tokens=None, *, preset=None, valid=None):
     steps = min(spec.step_target, math.ceil(budget * spec.passes / batch))
     # Keep at least one nominal pass on corpora larger than the preset target.
     training.setdefault("max_steps", 400 if demo else max(500, math.ceil(budget / batch), steps))
-    has_validation = pairs >= 500 if valid is None else valid
+    has_validation = (bool(config.get("validation")) or (not demo and pairs >= 500)) if valid is None else valid
     if not has_validation:
         training["early_stopping"] = 0
     interval = training["max_steps"]
-    if training["early_stopping"]:
-        interval = max(1, interval // 10)
+    # Schedule enough candidates for selection independently of early stopping.
+    if has_validation or training["average_checkpoints"] > 1:
+        interval = max(1, interval // max(10, training["average_checkpoints"]))
     training.setdefault("validation_interval", min(2000, interval))
     return plan

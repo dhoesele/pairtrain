@@ -3,6 +3,7 @@ import json
 import shutil
 import tempfile
 import zipfile
+from itertools import islice
 from pathlib import Path, PurePosixPath
 
 NAMES = {"en": "English", "de": "German", "es": "Spanish", "fr": "French",
@@ -32,6 +33,10 @@ def package(root, model, corpus, mode):
 def predict(model, tokenizer, lines, threads):
     import ctranslate2
     translator = ctranslate2.Translator(str(model), device="cpu", intra_threads=threads)
+    return _predict(translator, tokenizer, lines)
+
+
+def _predict(translator, tokenizer, lines):
     tokens = tokenizer.encode(lines, out_type=str)
     results = translator.translate_batch(tokens, beam_size=4, max_batch_size=16,
                                          replace_unknowns=True, length_penalty=0.2)
@@ -66,20 +71,35 @@ def translate(archive, lines, threads=4):
 
 
 def score(model, tokenizer, samples, threads):
+    """Accumulate corpus counts across bounded batches, including large external sets."""
+    import ctranslate2
     from sacrebleu.metrics import BLEU, CHRF
-    src, tgt = zip(*samples)
-    hypotheses = predict(model, tokenizer, list(src), threads)
+    translator = ctranslate2.Translator(str(model), device="cpu", intra_threads=threads)
+    metrics = {"bleu": BLEU(), "chrf": CHRF()}
+    totals = {}
+    with samples.open(encoding="utf-8") as stream:
+        rows = (line.rstrip("\n").split("\t") for line in stream)
+        while batch := list(islice(rows, 128)):
+            src, tgt = zip(*batch)
+            hypotheses = _predict(translator, tokenizer, list(src))
+            for name, metric in metrics.items():
+                # SacreBLEU 2.x computes both corpus metrics from summed
+                # segment statistics. Averaging per-batch scores would differ.
+                stats = metric._extract_corpus_statistics(hypotheses, [list(tgt)])
+                if name in totals:
+                    stats.append(totals[name])
+                totals[name] = list(map(sum, zip(*stats, strict=True)))
     scores = {}
-    for name, metric in (("bleu", BLEU()), ("chrf", CHRF())):
-        scores[name] = metric.corpus_score(hypotheses, [list(tgt)]).score
+    for name, metric in metrics.items():
+        scores[name] = metric._compute_score_from_stats(totals[name]).score
         scores[name + "_signature"] = str(metric.get_signature())
     return scores
 
 
 def export(converter, root, plan, tokenizer, corpus, threads):
     def samples(split):
-        with (root / f"{split}.tsv").open(encoding="utf-8") as f:
-            return [line.rstrip("\n").split("\t") for line in f]
+        path = root / f"{split}.tsv"
+        return path if path.stat().st_size else None
 
     valid = samples("valid")
     precision = plan["export"]["precision"]

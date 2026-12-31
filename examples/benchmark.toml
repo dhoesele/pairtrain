@@ -1,0 +1,40 @@
+# A short CPU exercise with an external validation set.
+# For GPU training, add --device cuda --mixed-precision fp16.
+[data]
+from = "en"
+to = "de"
+
+[[sources]]
+source = "tiny.en"
+target = "tiny.de"
+
+[validation]
+pairs = "extra.tsv"
+
+[model]
+encoder_layers = 1
+decoder_layers = 1
+hidden_size = 64
+heads = 2
+
+[training]
+batch_tokens = 256
+schedule = "noam"
+learning_rate = 0.21
+warmup_steps = 24
+max_steps = 200
+validation_interval = 20
+early_stopping = 0
+keep_checkpoints = 10
+checkpoint_selection = "best"
+average_checkpoints = 3
+seed = 17
+
+[sentencepiece]
+sample_pairs = 16
+split_digits = true
+nbest_size = -1
+alpha = 0.2
+
+[export]
+precision = "float32"

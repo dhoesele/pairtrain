@@ -135,7 +135,9 @@ whichever is larger.
 ### Custom settings
 
 With `--config`, Pairtrain selects custom mode when the file contains model,
-training or export overrides. You can also specify `--mode custom` explicitly.
+training, SentencePiece or export overrides. The command-line overrides
+`--max-steps` and `--mixed-precision` also select custom mode and take
+precedence over the TOML file. You can specify `--mode custom` explicitly.
 A file with only data settings uses automatic sizing by default and works
 with `--mode demo`. Demo mode has fixed settings.
 
@@ -152,32 +154,154 @@ pairtrain train data/train.en data/train.de --clean --preset tiny \
 |---|---|
 | `[model]` | `encoder_layers`, `decoder_layers`, `hidden_size`, `heads`, `feed_forward_size` |
 | `[training]` | `batch_tokens`, `accumulation`, `max_length`, `vocab_size`, `learning_rate`, `dropout`, `seed`, `max_steps`, `validation_interval`, `early_stopping` |
+| `[training]` | `mixed_precision`, `schedule`, `warmup_steps`, `keep_checkpoints`, `checkpoint_selection`, `average_checkpoints` |
+| `[sentencepiece]` | `sample_pairs`, `sample_bytes`, `split_digits`, `nbest_size`, `alpha` |
 | `[export]` | `precision` (`"float32"` or `"int8"`) |
 
 `hidden_size` must be even and divisible by `heads`. Set `max_length` between
 3 and 5,000 and `batch_tokens` at least as high. Setting `max_steps` overrides
-the calculated schedule.
+the calculated step budget.
+
+## Benchmark settings
+
+The [runnable example](../examples/benchmark.toml) uses a small model on CPU.
+For a longer GPU run, these sections can go in the same TOML file as your
+training data. The example uses a separate validation set.
+
+```toml
+[validation]
+source = "dev.en"
+target = "dev.de"
+
+[training]
+mixed_precision = "fp16"
+schedule = "noam"
+learning_rate = 1.0
+warmup_steps = 4000
+max_steps = 100000
+validation_interval = 2000
+keep_checkpoints = 10
+checkpoint_selection = "best"
+average_checkpoints = 4
+seed = 17
+
+[sentencepiece]
+sample_pairs = 500000
+sample_bytes = 268435456
+split_digits = true
+```
+
+### Mixed precision and Noam
+
+FP32 training is the default. With `--device cuda`, use
+`mixed_precision = "fp16"` (or `true`) for FP16 autocasting with gradient
+scaling, or `"bf16"` on GPUs with native BF16 support. The same setting
+applies to the disposable GPU trial and training. The memory estimate
+keeps room for FP32 weights, gradients and AdamW state plus cached
+low-precision weights. Throughput depends on the GPU and batch size.
+The exported package still uses the separate `[export]` precision setting.
+
+On a CPU-only runtime you can explicitly select `--mixed-precision bf16`.
+CPU BF16 can be slower on processors without native support. Eole selects
+the autocast device based on visible accelerators, so CPU BF16 requires a
+runtime with no CUDA or MPS device visible.
+
+The default `schedule = "none"` preserves the usual Eole learning-rate
+settings. For `schedule = "noam"`, `learning_rate` is a multiplier
+(default 1.0). At optimizer update `s`, Eole multiplies it by
+`min(s / warmup_steps^1.5, 1 / sqrt(s)) / sqrt(hidden_size)`.
+The rate increases linearly to the end of warmup and then falls with
+the inverse square root of the step. `warmup_steps` requires Noam and
+defaults to 4,000. Use a positive number of optimizer updates. Gradient
+accumulation counts as one update.
+
+### SentencePiece
+
+The shared unigram tokenizer uses a seeded, unweighted reservoir from
+the training split. Set positive `sample_pairs` and `sample_bytes` to
+control its size (defaults 100,000 pairs and 32 MiB of in-memory strings).
+When the byte limit is reached, Pairtrain shrinks the reservoir, keeps at
+least one pair and continues sampling through the end. `plan.json` records
+`sentencepiece.sampled_pairs`, the fitted vocabulary size in `pieces` and
+`unknown_piece_rate`. Set `split_digits = true` to train SentencePiece with
+individual digits. It defaults to false.
+
+For subword regularization, add `nbest_size = -1` and `alpha = 0.1` under
+`[sentencepiece]`. This draws one segmentation per side from the full
+unigram lattice. A value from 2 to 512 limits the draw to the top N
+segmentations. Higher positive `alpha` favors more likely segmentations.
+Specifying only `alpha` enables full-lattice sampling. With sampling
+enabled, `alpha` defaults to 0.1. The default `nbest_size = 0` keeps
+deterministic best-path encoding.
+
+Pairtrain uses `training.seed` for sampling and writes the training pieces
+once before the first update. Each pass and resumed run reads the same
+pieces. Validation, test and package translation always use best-path
+encoding. The length check applies to the actual pieces used, including
+two special tokens per side.
 
 ## Validation and export
 
 In auto and custom modes, Pairtrain sets aside validation and test data
-when at least 500 pairs pass the text checks. A hash of each pair keeps
+when at least 500 pairs pass the text checks and no external validation
+set is supplied. A hash of each pair keeps
 duplicates in the same split. Each holdout targets roughly 1% of the pairs,
 up to about 5,000. Smaller datasets and demo runs use all pairs for training.
 
-Pairtrain fits a shared SentencePiece tokenizer on a training sample of up
-to 100,000 pairs and 32 MiB of text in memory. It checks every retained
-pair against the fitted tokenizer before training. The default length limit
-is 256 pieces per side, including two special tokens. Check `pieces` and
-`unknown_piece_rate` in `plan.json` for the actual vocabulary and coverage.
+### External validation
 
-Tiny and Small stop after five validation checks without improvement in
-perplexity and export the best validated checkpoint. Set `early_stopping` to
-change this patience or to `0` to disable it. Without early stopping or
-validation data, Pairtrain exports the final checkpoint.
+Use `--validation dev.en dev.de`, `--validation-pairs dev.tsv.gz`, or a
+`[validation]` table with `source` and `target`, `pairs` or `zip`. Paths
+in TOML are relative to that file. For multiple datasets, repeat
+`[[validation]]` tables. They form one unweighted validation set in file
+order. Use the same language direction as the training data.
 
-With validation data and automatic precision, Pairtrain scores FP32 and
-INT8 on up to 5,000 validation pairs. It selects INT8 if the model is smaller
+```sh
+pairtrain train data/train.en data/train.de --validation data/dev.en data/dev.de --plan-only
+```
+
+An external set replaces automatic holdouts. All usable training pairs
+remain in training, with no automatic test split. Only training data
+contributes to the tokenizer sample, preset, step budget and source weights.
+Supply disjoint datasets. Filters and deduplication run separately on the
+validation set. Training row limits and demo caps apply only to training.
+
+`check`, `train --plan-only` and training include a separate
+`report.validation` with its own filenames, counts and original row numbers.
+`clean` writes only the training inputs. During training, invalid validation
+pairs need `--clean`, just like training pairs. An empty validation set or
+unequal line counts stop the run. The whole accepted external set is used
+for perplexity and export scoring.
+
+### Checkpoint selection and averaging
+
+Pairtrain saves every `validation_interval` updates and at the final step.
+By default the interval is at most 2,000 updates. With validation or
+averaging enabled, Pairtrain also aims for at least ten saves over a run.
+`keep_checkpoints` controls how many recent `checkpoints/step_N` directories
+to retain (default 10). Each includes weights, AdamW state and a
+`progress.json` with the step, learning rate and validation perplexity when
+available. Allow disk space for the retained checkpoints and a new save.
+
+With validation data, `checkpoint_selection = "best"` (the default) chooses
+the lowest perplexity among retained checkpoints, even with early stopping
+disabled. Ties favor the later step. Tiny and Small stop after five checks
+without improvement by default. Change `early_stopping` to set the patience
+or use 0 to disable stopping. With early stopping, the best weights are
+also protected if their full checkpoint rotates out. Without validation,
+or with `checkpoint_selection = "last"`, selection uses the newest steps.
+
+Set `average_checkpoints` to a positive integer up to `keep_checkpoints`.
+The default of 1 exports a single model. Larger values average that many
+top-ranked checkpoints, using all available candidates if fewer were saved.
+Pairtrain averages the weights in FP32 before conversion. The original
+optimizer checkpoints stay intact. `result.json` lists the contributing
+`selected_steps` in rank order. `selected_step` is the first of those steps.
+The reported best perplexity belongs to that individual checkpoint.
+
+With validation data and automatic export precision, Pairtrain scores FP32
+and INT8 on the external set or up to 5,000 automatic validation pairs.
+It selects INT8 if the model is smaller
 and loses at most 0.5 BLEU points. Without validation data, automatic
 precision selects FP32. `result.json` records the selected step, precision,
 archive path and, when available, test BLEU and chrF scores.
@@ -185,6 +309,43 @@ archive path and, when available, test BLEU and chrF scores.
 The archive contains the tokenizer, CTranslate2 model, metadata and a short
 README. Applications translating paragraphs may also need their own
 [sentence splitter](https://argos-translate.readthedocs.io/en/latest/source/troubleshooting.html#offline-translation).
+
+## Recover a run
+
+Keep the complete run directory, including `plan.json`, `report.json`,
+the prepared files and `checkpoints/`. Point `--resume` at a trusted run
+to pick its newest complete checkpoint, or specify an earlier retained
+step. Each continuation gets a new directory. For example, use one of
+these commands.
+
+```sh
+pairtrain train --resume runs/en-de --plan-only
+pairtrain train --resume runs/en-de --run runs/en-de-continued
+pairtrain train --resume runs/en-de/checkpoints/step_20000 --max-steps 60000 --run runs/en-de-longer
+```
+
+The step limit is an **absolute total**. The last command continues at
+20,001 and targets 60,000. Without an override, the original limit applies.
+Resuming a finished or early-stopped run repeats export. This checks host
+RAM and skips the GPU trial, so a CPU-only machine can package a completed
+GPU run. To continue training, set a larger `--max-steps`. To export a particular retained
+step, specify its directory and set the limit to that step, with
+`checkpoint_selection = "last"` and `average_checkpoints = 1`.
+
+Leave off the original input, filtering and model options. Pairtrain verifies
+the saved data and tokenizer, then reuses them without rereading the raw
+corpora. It hard-links immutable files when possible and copies them across
+filesystems. Treat these files as read-only. Recovery restores optimizer and
+schedule counters, the mixed-precision scaler, random states, early-stopping
+patience and each source's position in the shuffled training data. It
+reconstructs at most one bucket. The saved thread count and device are the
+defaults. Different hardware or thread counts can change numeric results.
+
+An optional recovery TOML file can override `max_steps`, `keep_checkpoints`,
+`checkpoint_selection` and `average_checkpoints` under `[training]`, plus
+`[export].precision`. Use a full `step_N` from a run with recovery metadata.
+Inference-only weights, older runs without this metadata and exported
+`.argosmodel` files lack the state required to resume.
 
 ## Memory and GPU selection
 
