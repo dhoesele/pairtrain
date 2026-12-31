@@ -31,7 +31,11 @@ def _cpu():
             pass
         else:
             physical = psutil.cpu_count(logical=False)
-    return dict(physical_cores=physical, logical_cpus=logical, available_cpus=available)
+    return {
+        "physical_cores": physical,
+        "logical_cpus": logical,
+        "available_cpus": available,
+    }
 
 
 def _limits(root, membership):
@@ -61,7 +65,10 @@ def _limits(root, membership):
 
 def ram():
     info = _read(Path("/proc/meminfo"))
-    fields = {k: int(v) * 1024 for k, v in re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)", info, re.M)}
+    fields = {
+        k: int(v) * 1024
+        for k, v in re.findall(r"^(MemTotal|MemAvailable):\s+(\d+)", info, re.MULTILINE)
+    }
     if "MemTotal" in fields and "MemAvailable" in fields:
         total, available = fields["MemTotal"], fields["MemAvailable"]
     else:
@@ -75,7 +82,12 @@ def ram():
     for maximum, remaining in _limits(Path("/sys/fs/cgroup"), _read(Path("/proc/self/cgroup"))):
         limit = min(limit, maximum)
         usable = min(usable, remaining)
-    return dict(total_bytes=total, available_bytes=available, limit_bytes=limit, usable_bytes=usable)
+    return {
+        "total_bytes": total,
+        "available_bytes": available,
+        "limit_bytes": limit,
+        "usable_bytes": usable,
+    }
 
 
 def _command(*args):
@@ -95,8 +107,12 @@ def _other_gpus(cuda_vendor):
             fields = line.rsplit(", ", 2)
             if len(fields) == 3 and all(s.isdigit() for s in fields[1:]):
                 found_nvidia = True
-                yield dict(name=fields[0], total_bytes=int(fields[1]) << 20,
-                           free_bytes=int(fields[2]) << 20, cuda_index=None)
+                yield {
+                    "name": fields[0],
+                    "total_bytes": int(fields[1]) << 20,
+                    "free_bytes": int(fields[2]) << 20,
+                    "cuda_index": None,
+                }
     for card in sorted(Path("/sys/class/drm").glob("card[0-9]*")):
         if not card.name[4:].isdigit():
             continue
@@ -108,8 +124,12 @@ def _other_gpus(cuda_vendor):
         used = _number(device / "mem_info_vram_used")
         free = max(0, total - used) if total is not None and used is not None else None
         name = _read(device / "product_name") or _command("lspci", "-s", device.resolve().name)
-        yield dict(name=name.partition(": ")[2] or name or card.name, total_bytes=total,
-                   free_bytes=free, cuda_index=None)
+        yield {
+            "name": name.partition(": ")[2] or name or card.name,
+            "total_bytes": total,
+            "free_bytes": free,
+            "cuda_index": None,
+        }
 
 
 def system_info(torch=None):
@@ -120,13 +140,26 @@ def system_info(torch=None):
         for i in range(torch.cuda.device_count()):
             try:
                 free, total = torch.cuda.mem_get_info(i)
-                gpus.append(dict(name=torch.cuda.get_device_name(i), total_bytes=total,
-                                 free_bytes=free, cuda_index=i))
+                gpus.append(
+                    {
+                        "name": torch.cuda.get_device_name(i),
+                        "total_bytes": total,
+                        "free_bytes": free,
+                        "cuda_index": i,
+                    }
+                )
             except RuntimeError as error:
-                gpus.append(dict(name=f"GPU {i}", cuda_index=i, total_bytes=None,
-                                 free_bytes=None, error=str(error)))
+                gpus.append(
+                    {
+                        "name": f"GPU {i}",
+                        "cuda_index": i,
+                        "total_bytes": None,
+                        "free_bytes": None,
+                        "error": str(error),
+                    }
+                )
     gpus.extend(_other_gpus(vendor))
-    return dict(cpu=_cpu(), ram=ram(), gpus=gpus)
+    return {"cpu": _cpu(), "ram": ram(), "gpus": gpus}
 
 
 def inventory():
@@ -152,9 +185,13 @@ def describe(system):
         return "unknown" if value is None else f"{value / 2**30:.2f} GiB"
 
     cpu, memory = system["cpu"], system["ram"]
-    lines = [f"CPU  {cpu['physical_cores'] or 'unknown'} physical cores, "
-             f"{cpu['logical_cpus']} logical, {cpu['available_cpus']} available",
-             f"RAM  {gib(memory['usable_bytes'])} usable of {gib(memory['total_bytes'])}"]
+    lines = [
+        (
+            f"CPU  {cpu['physical_cores'] or 'unknown'} physical cores, "
+            f"{cpu['logical_cpus']} logical, {cpu['available_cpus']} available"
+        ),
+        f"RAM  {gib(memory['usable_bytes'])} usable of {gib(memory['total_bytes'])}",
+    ]
     for gpu in system["gpus"]:
         index = gpu["cuda_index"]
         label = f"cuda:{index}" if index is not None else "outside PyTorch"

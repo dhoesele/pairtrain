@@ -34,10 +34,25 @@ class CPUTests(unittest.TestCase):
 
     def train(self, *args, status=0, device="cpu"):
         result = subprocess.run(
-            [sys.executable, "-m", "pairtrain", "train", *args, "--run", self.run_dir,
-             "--device", device, "--threads", "2"],
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": ""}, cwd=HOME, text=True,
-            capture_output=True, timeout=180,
+            [
+                sys.executable,
+                "-m",
+                "pairtrain",
+                "train",
+                *args,
+                "--run",
+                self.run_dir,
+                "--device",
+                device,
+                "--threads",
+                "2",
+            ],
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": ""},
+            cwd=HOME,
+            text=True,
+            capture_output=True,
+            timeout=180,
+            check=False,
         )
         self.assertEqual(result.returncode, status, result.stderr[-2500:])
         if not status:
@@ -53,8 +68,15 @@ x = torch.ones(1, requires_grad=True)
 (x * 3).sum().backward()
 assert x.grad.item() == 3
 """
-        result = subprocess.run([sys.executable, "-"], input=code, cwd=HOME, text=True,
-                                capture_output=True, timeout=60)
+        result = subprocess.run(
+            [sys.executable, "-"],
+            input=code,
+            cwd=HOME,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_demo_archive(self):
@@ -132,9 +154,14 @@ batches = build_dynamic_dataset_iter(config, {}, vocabs)
 counts = Counter(name for batch, _ in islice(batches, 40) for name in batch["cid"])
 assert counts["train_2"] > 0 and counts["train_3"] == 3 * counts["train_2"], counts
 """
-        check = subprocess.run([sys.executable, "-c", code, self.run_dir / "eole.json"],
-                               env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "EOLE_TORCH_COMPILE": "0"},
-                               text=True, capture_output=True, timeout=60)
+        check = subprocess.run(
+            [sys.executable, "-c", code, self.run_dir / "eole.json"],
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "EOLE_TORCH_COMPILE": "0"},
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
         self.assertEqual(check.returncode, 0, check.stderr)
 
     def check_consumer(self, path, src, predicted):
@@ -158,8 +185,15 @@ engine = ctranslate2.Translator(str(model.package_path / "model"), device="cpu",
 output = engine.translate_batch(inputs, beam_size=4, replace_unknowns=True, length_penalty=0.2)
 print(json.dumps([model.tokenizer.decode(item.hypotheses[0]).strip() for item in output]))
 """
-        result = subprocess.run([sys.executable, "-c", probe, path, src], cwd=HOME, env=env,
-                                text=True, capture_output=True, timeout=60)
+        result = subprocess.run(
+            [sys.executable, "-c", probe, path, src],
+            cwd=HOME,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), predicted)
 
@@ -281,7 +315,10 @@ precision = "float32"
         self.assertTrue(report["limited"])
         self.assertEqual(report["rows"], 19)
         self.assertEqual(report["kept"], 16)
-        self.assertEqual(report["reasons"], dict(invalid_utf8=1, unsafe_character=1, token_length=1))
+        self.assertEqual(
+            report["reasons"],
+            {"invalid_utf8": 1, "unsafe_character": 1, "token_length": 1},
+        )
         self.assertEqual(report["examples"][-1]["file"], str(tgt))
         self.assertEqual(report["examples"][-1]["row"], 19)
         plan = json.loads(Path(result["plan"]).read_text())
@@ -306,9 +343,15 @@ plan['training']['accumulation'] = 2
 with training_log():
     trial(plan, Path(sys.argv[2]), 'cpu')
 """
-        check = subprocess.run([sys.executable, "-c", code, result["plan"], scratch],
-                               env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "EOLE_TORCH_COMPILE": "0"},
-                               cwd=HOME, text=True, capture_output=True, timeout=60)
+        check = subprocess.run(
+            [sys.executable, "-c", code, result["plan"], scratch],
+            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "EOLE_TORCH_COMPILE": "0"},
+            cwd=HOME,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
         self.assertEqual(check.returncode, 0, check.stderr)
         self.assertEqual(sorted(p.name for p in scratch.iterdir()), ["train.src", "train.tgt", "vocab.txt"])
 

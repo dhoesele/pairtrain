@@ -70,9 +70,10 @@ def _progress(folder, step=None):
                 or not isinstance(info.get("stopped_early"), bool) or not isinstance(info.get("fingerprint"), str)):
             raise ValueError("Invalid progress record.")
         score = info["validation_perplexity"]
-        if score is not None or step is None:
-            if type(score) not in (int, float) or not math.isfinite(score) or score <= 0:
-                raise ValueError("Invalid validation perplexity.")
+        if (score is not None or step is None) and (
+            type(score) not in (int, float) or not math.isfinite(score) or score <= 0
+        ):
+            raise ValueError("Invalid validation perplexity.")
         for name in INFERENCE if step is None else PAYLOAD:
             path = folder / name
             size = path.stat().st_size
@@ -141,7 +142,11 @@ def recovery(path, config):
         raise ValueError("Saved settings, tokenizer or prepared data changed since checkpointing.")
     stopped = read(available[step] / "progress.json")["stopped_early"]
     finished = training["max_steps"] == step or (stopped and "max_steps" not in config.get("training", {}))
-    plan["resume"] = dict(checkpoint=str(available[step]), step=step, export_only=finished)
+    plan["resume"] = {
+        "checkpoint": str(available[step]),
+        "step": step,
+        "export_only": finished,
+    }
     return root, plan, retained
 
 
@@ -239,9 +244,10 @@ def average(paths, output):
         if read(path / "vocab.json") != vocab:
             raise ValueError(f"Incompatible vocabulary in {path}.")
         with safe_open(path / WEIGHTS, framework="pt", device="cpu") as source:
-            if index and set(source.keys()) != sums.keys():
+            names = source.keys()
+            if index and set(names) != sums.keys():
                 raise ValueError(f"Incompatible model tensors in {path}.")
-            for name in source.keys():
+            for name in names:
                 tensor = source.get_tensor(name)
                 if not index:
                     dtype = torch.float32 if tensor.is_floating_point() else tensor.dtype
@@ -264,7 +270,7 @@ def for_export(directory, plan):
     """CTranslate2 reads the checkpoint compute dtype even for an FP32 conversion."""
     selected = candidates(directory, plan["training"])
     first, score, source = selected[0]
-    details = dict(selected_step=first, selected_steps=[item[0] for item in selected])
+    details = {"selected_step": first, "selected_steps": [item[0] for item in selected]}
     if score is not None and plan["training"]["checkpoint_selection"] == "best":
         details["best_validation_perplexity"] = score
     target = directory / ("average" if len(selected) > 1 else "selected")

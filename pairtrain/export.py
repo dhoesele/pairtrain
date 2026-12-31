@@ -12,9 +12,16 @@ NAMES = {"en": "English", "de": "German", "es": "Spanish", "fr": "French",
 
 def package(root, model, corpus, mode):
     src, tgt = corpus.src, corpus.tgt
-    metadata = dict(type="translate", from_code=src, to_code=tgt, package_version="0.1.0",
-                    from_name=NAMES.get(src, src), to_name=NAMES.get(tgt, tgt),
-                    argos_version="1.11.0", links=[])
+    metadata = {
+        "type": "translate",
+        "from_code": src,
+        "to_code": tgt,
+        "package_version": "0.1.0",
+        "from_name": NAMES.get(src, src),
+        "to_name": NAMES.get(tgt, tgt),
+        "argos_version": "1.11.0",
+        "links": [],
+    }
     folder = f"{src}-{tgt}-{metadata['package_version']}"
     archive = root / (folder + ".argosmodel")
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as out:
@@ -112,10 +119,14 @@ def export(converter, root, plan, tokenizer, corpus, threads):
         if valid:
             scores[key] = score(path, tokenizer, valid, threads)
     chosen = options[0]
-    if len(options) == 2 and scores["int8"]["bleu"] >= scores["float32"]["bleu"] - 0.5:
-        if (root / "int8/model.bin").stat().st_size < (root / "float32/model.bin").stat().st_size:
-            chosen = "int8"
-    result = dict(precision=chosen, validation=scores)
+    if (
+        len(options) == 2
+        and scores["int8"]["bleu"] >= scores["float32"]["bleu"] - 0.5
+        and (root / "int8/model.bin").stat().st_size
+        < (root / "float32/model.bin").stat().st_size
+    ):
+        chosen = "int8"
+    result = {"precision": chosen, "validation": scores}
     model = root / chosen
     test = samples("test")
     if test:

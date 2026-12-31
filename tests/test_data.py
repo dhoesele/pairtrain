@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -24,7 +24,11 @@ class DataTests(unittest.TestCase):
 
     def call(self, *args, status=0):
         out, err = io.StringIO(), io.StringIO()
-        memory = dict(total_bytes=8 << 30, available_bytes=6 << 30, usable_bytes=6 << 30)
+        memory = {
+            "total_bytes": 8 << 30,
+            "available_bytes": 6 << 30,
+            "usable_bytes": 6 << 30,
+        }
         with redirect_stdout(out), redirect_stderr(err), \
                 patch("pairtrain.cli.system_info", return_value={"ram": memory}):
             code = main(list(map(str, args)))
@@ -41,7 +45,9 @@ class DataTests(unittest.TestCase):
         original = self.src.read_bytes()
         result = self.call("clean", self.src, self.tgt, "--out", self.out)
         self.assertEqual(self.src.read_bytes(), original)
-        self.assertEqual(result["report"]["reasons"], dict(invalid_utf8=1, unsafe_character=1))
+        self.assertEqual(
+            result["report"]["reasons"], {"invalid_utf8": 1, "unsafe_character": 1}
+        )
         self.assertEqual(result["report"]["examples"][1]["detail"], "U+0000")
         self.assertEqual((self.out / "train.en").read_text(), "one\nfour\nfive\n")
         self.assertEqual((self.out / "train.de").read_text(), "eins\nvier\nfuenf\n")
@@ -64,8 +70,10 @@ class DataTests(unittest.TestCase):
                      "😃\n\uFFFD\nख\n中文\nلغة\n€50\nWort\nlast\n")
         result = self.call("check", self.src, self.tgt, "--characters", "normal",
                            "--allow-tgt", "😃", status=1)
-        self.assertEqual(result["report"]["reasons"], dict(character_filter=1, reserved_token=1,
-                                                         unsafe_character=1))
+        self.assertEqual(
+            result["report"]["reasons"],
+            {"character_filter": 1, "reserved_token": 1, "unsafe_character": 1},
+        )
         self.assertEqual(result["report"]["kept"], 5)
 
     def test_compressed_tsv_and_disk_deduplication(self):
@@ -74,13 +82,15 @@ class DataTests(unittest.TestCase):
             f.write("Hi  all\tHallo\nHi all\tHallo\nx\ty\tz\nok\tja\n")
         result = self.call("clean", "--pairs", path, "--from", "en", "--to", "de",
                            "--normalize-whitespace", "--deduplicate", "--out", self.out)
-        self.assertEqual(result["report"]["reasons"], dict(tsv_columns=1, duplicate=1))
+        self.assertEqual(
+            result["report"]["reasons"], {"tsv_columns": 1, "duplicate": 1}
+        )
         self.assertEqual((self.out / "train.en").read_text(), "Hi all\nok\n")
 
     def test_overlong_line_drained(self):
         self.aligned("a" * (MAX_BYTES * 3) + "\nyes", "no\nja")
         result = self.call("clean", self.src, self.tgt, "--out", self.out)
-        self.assertEqual(result["report"]["reasons"], dict(line_too_long=1))
+        self.assertEqual(result["report"]["reasons"], {"line_too_long": 1})
         self.assertEqual((self.out / "train.de").read_text(), "ja\n")
 
     def test_parallel_clean_agrees_with_serial_across_rows_and_bytes(self):
@@ -102,8 +112,17 @@ class DataTests(unittest.TestCase):
         report = self.call("clean", self.src, self.tgt, "--out", self.out, "--threads", 3, *flags)["report"]
         for name in ("train.en", "train.de", "report.json"):
             self.assertEqual((serial / name).read_bytes(), (self.out / name).read_bytes())
-        self.assertEqual(report["reasons"], dict(invalid_utf8=1, unsafe_character=1, duplicate=1,
-                                                  line_too_long=1, character_filter=1, length_difference=1))
+        self.assertEqual(
+            report["reasons"],
+            {
+                "invalid_utf8": 1,
+                "unsafe_character": 1,
+                "duplicate": 1,
+                "line_too_long": 1,
+                "character_filter": 1,
+                "length_difference": 1,
+            },
+        )
         self.assertEqual([x["row"] for x in report["examples"]],
                          [BATCH_ROWS, BATCH_ROWS + 1, BATCH_ROWS + 2, len(pairs) - 3,
                           len(pairs) - 2, len(pairs) - 1])
@@ -157,7 +176,7 @@ class DataTests(unittest.TestCase):
         for line_length, max_read in ((1, 4), (32, 1)):
             read = []
 
-            def source(*args, **kwargs):
+            def source(*args, read=read, line_length=line_length, **kwargs):
                 for i in range(1000):
                     read.append(i)
                     yield b"x" * line_length
@@ -177,7 +196,9 @@ class DataTests(unittest.TestCase):
         self.aligned("first\n" + "\u200b\n" * 10000 + "＜ｕｎｋ＞!\nlast\n",
                      "erste\n" + "wort\n" * 10001 + "letzte\n")
         report = self.call("clean", self.src, self.tgt, "--out", self.out)["report"]
-        self.assertEqual(report["reasons"], dict(empty_after_normalization=10000, reserved_token=1))
+        self.assertEqual(
+            report["reasons"], {"empty_after_normalization": 10000, "reserved_token": 1}
+        )
         self.assertEqual(len(report["examples"]), 12)
         self.assertEqual(report["examples"][0]["file"], str(self.src))
         self.assertEqual((self.out / "train.de").read_text(), "erste\nletzte\n")

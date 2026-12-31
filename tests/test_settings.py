@@ -18,7 +18,7 @@ class SettingsTests(unittest.TestCase):
                 self.assertEqual(plan["preset"], name)
                 m, t = plan["model"], plan["training"]
                 self.assertEqual((m["encoder_layers"], m["decoder_layers"], t["vocab_size"]), expected)
-                plan.update(pieces=100, counts=dict(train=5000, valid=60))
+                plan.update(pieces=100, counts={"train": 5000, "valid": 60})
                 backend = eole_config(plan, Path("scratch"), "cuda")["training"]
                 self.assertEqual(backend["gpu_ranks"], [0])
                 self.assertEqual(backend["early_stopping"], 5 if name in {"tiny", "small"} else 0)

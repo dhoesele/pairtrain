@@ -9,7 +9,15 @@ from .cleaning import process_corpus, process_validation
 from .data import DATA_ERRORS, Corpus, Filters, Report
 from .hardware import describe, inventory, system_info, training_gpu
 from .memory import check_memory
-from .settings import FIELDS, PRESETS, compute_dtype, input_corpora, overrides, resolve, validation_corpora
+from .settings import (
+    FIELDS,
+    PRESETS,
+    compute_dtype,
+    input_corpora,
+    overrides,
+    resolve,
+    validation_corpora,
+)
 
 
 def parser():
@@ -120,7 +128,7 @@ def train(args, corpora, filters, report, config):
         plan["sources"] = report.training_sources(tokenized=False)
         plan["threads"] = args.threads
         check_memory(plan, inventory() if args.device == "cuda" else system_info(), args.device)
-        return dict(estimate_before_tokenization=True, plan=plan)
+        return {"estimate_before_tokenization": True, "plan": plan}
     from .training import run
     return run(corpora, filters, report, args, config)
 

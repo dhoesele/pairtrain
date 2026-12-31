@@ -9,7 +9,15 @@ from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 
-from .data import DATA_ERRORS, Corpus, Filters, Report, SourceReport, _process_pool, scan_sources
+from .data import (
+    DATA_ERRORS,
+    Corpus,
+    Filters,
+    Report,
+    SourceReport,
+    _process_pool,
+    scan_sources,
+)
 
 
 def _consume(corpora, filters, report, *, out_dir=None, aligned=None, **options):
@@ -39,10 +47,19 @@ def process_corpus(corpora, filters, report, *, threads=1, **options):
 
     # Isolate subinterpreters because they change PyGILState_Check for the
     # life of the process and can break PyTorch autograd.
-    job = dict(corpora=[asdict(c) for c in corpora], filters=asdict(filters), threads=threads, options=options)
-    worker = subprocess.run([sys.executable, "-m", "pairtrain.cleaning"],
-                            input=json.dumps(job, default=os.fspath), encoding="utf-8",
-                            stdout=subprocess.PIPE)
+    job = {
+        "corpora": [asdict(c) for c in corpora],
+        "filters": asdict(filters),
+        "threads": threads,
+        "options": options,
+    }
+    worker = subprocess.run(
+        [sys.executable, "-m", "pairtrain.cleaning"],
+        input=json.dumps(job, default=os.fspath),
+        encoding="utf-8",
+        stdout=subprocess.PIPE,
+        check=False,
+    )
     if worker.returncode:
         raise RuntimeError(f"Cleaning worker terminated with status {worker.returncode}.")
     result = json.loads(worker.stdout)
@@ -92,7 +109,7 @@ def _worker():
     except DATA_ERRORS as exc:
         # Send partial counters and line numbers back even on a fatal error.
         error = str(exc) or type(exc).__name__
-    json.dump(dict(report=report, error=error), sys.stdout, default=vars)
+    json.dump({"report": report, "error": error}, sys.stdout, default=vars)
 
 
 if __name__ == "__main__":

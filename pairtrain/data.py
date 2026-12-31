@@ -125,8 +125,15 @@ class SourceReport:
     splits: Counter = field(default_factory=Counter)
 
     def summary(self, index):
-        result = dict(index=index, files=self.files, weight=self.weight, rows=self.rows,
-                      kept=self.kept, rejected=self.rows - self.kept, reasons=dict(self.reasons))
+        result = {
+            "index": index,
+            "files": self.files,
+            "weight": self.weight,
+            "rows": self.rows,
+            "kept": self.kept,
+            "rejected": self.rows - self.kept,
+            "reasons": dict(self.reasons),
+        }
         if self.splits:
             result["splits"] = dict(self.splits)
         return result
@@ -148,7 +155,7 @@ class Report:
         if source:
             source.reasons[reason] += 1
         if len(self.examples) < 12:
-            example = dict(row=row, side=side, reason=reason, detail=detail)
+            example = {"row": row, "side": side, "reason": reason, "detail": detail}
             if source:
                 example["source_index"] = source_index + 1
                 if side in source.files:
@@ -156,9 +163,15 @@ class Report:
             self.examples.append(example)
 
     def summary(self):
-        result = dict(rows=self.rows, kept=self.kept, rejected=self.rows - self.kept,
-                      reasons=dict(self.reasons), examples=self.examples, limited=self.limited,
-                      sources=[s.summary(i) for i, s in enumerate(self.sources, 1)])
+        result = {
+            "rows": self.rows,
+            "kept": self.kept,
+            "rejected": self.rows - self.kept,
+            "reasons": dict(self.reasons),
+            "examples": self.examples,
+            "limited": self.limited,
+            "sources": [s.summary(i) for i, s in enumerate(self.sources, 1)],
+        }
         if self.validation is not None:
             result["validation"] = self.validation.summary()
         return result
@@ -167,8 +180,13 @@ class Report:
         counts = [s.splits["train"] if tokenized else s.kept for s in self.sources]
         total = sum(s.weight for s, count in zip(self.sources, counts) if count)
         return [
-            dict(index=i + 1, name=training_name(i), pairs=counts[i], weight=s.weight,
-                 share=s.weight / total if counts[i] else 0.0)
+            {
+                "index": i + 1,
+                "name": training_name(i),
+                "pairs": counts[i],
+                "weight": s.weight,
+                "share": s.weight / total if counts[i] else 0.0,
+            }
             for i, s in enumerate(self.sources)
         ]
 
@@ -218,9 +236,11 @@ def _decode(raw, row, side, filters):
         return "unsafe_character", side, f"U+{ord(bad):04X}"
     if not text.strip():
         return "empty", side, ""
-    if "<" in text or "｟" in text or "＜" in text or "﹤" in text or "⦅" in text:
-        if RESERVED.search(ud.normalize("NFKC", text)):
-            return "reserved_token", side, ""
+    has_marker = (
+        "<" in text or "｟" in text or "＜" in text or "﹤" in text or "⦅" in text
+    )
+    if has_marker and RESERVED.search(ud.normalize("NFKC", text)):
+        return "reserved_token", side, ""
     if filters.normal:
         allowed = filters.allow_src if side == "source" else filters.allow_tgt
         bad = next((m[0] for m in UNUSUAL.finditer(text) if m[0] not in allowed and not normal_char(m[0])), None)

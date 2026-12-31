@@ -53,16 +53,22 @@ class CheckpointSaver(TrainingModelSaver):
     def _save_optimizer(self):
         super()._save_optimizer()
         directory = Path(self.step_dir)
-        state = dict(torch=torch.get_rng_state(), python=random.getstate(), data=self.dataset.mixer.cursor)
+        state = {
+            "torch": torch.get_rng_state(),
+            "python": random.getstate(),
+            "data": self.dataset.mixer.cursor,
+        }
         if self.device_id >= 0:
             state["cuda"] = torch.cuda.get_rng_state(self.device_id)
         if self.optim.amp:
             state["scaler"] = self.optim._scaler.state_dict()
         if self.stopper:
-            state["patience"] = dict(best_step=self.stopper.current_step_best,
-                                     best_score=self.stopper.early_stopping_scorers[0].best_score,
-                                     current=self.stopper.current_tolerance,
-                                     stalled=self.stopper.stalled_tolerance)
+            state["patience"] = {
+                "best_step": self.stopper.current_step_best,
+                "best_score": self.stopper.early_stopping_scorers[0].best_score,
+                "current": self.stopper.current_tolerance,
+                "stalled": self.stopper.stalled_tolerance,
+            }
         torch.save(state, directory / "state.pt")
 
     def _save_config(self):
@@ -70,11 +76,17 @@ class CheckpointSaver(TrainingModelSaver):
         super()._save_config()
         directory = Path(self.step_dir)
         sizes = {name: (directory / name).stat().st_size for name in PAYLOAD}
-        save(directory / "progress.json",
-             dict(step=self.event.step, learning_rate=self.event.learning_rate,
-                  validation_perplexity=self.event.validation_perplexity,
-                  stopped_early=bool(self.stopper and self.stopper.has_stopped()),
-                  fingerprint=self.fingerprint, sizes=sizes))
+        save(
+            directory / "progress.json",
+            {
+                "step": self.event.step,
+                "learning_rate": self.event.learning_rate,
+                "validation_perplexity": self.event.validation_perplexity,
+                "stopped_early": bool(self.stopper and self.stopper.has_stopped()),
+                "fingerprint": self.fingerprint,
+                "sizes": sizes,
+            },
+        )
 
     def restore(self, folder):
         state = torch.load(folder / "state.pt", weights_only=True, map_location="cpu")

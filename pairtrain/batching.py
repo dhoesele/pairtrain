@@ -26,7 +26,11 @@ class SeekableCorpus(ParallelCorpus):
                 stream.seek(position)
             self.start = (0, 0)
             for a, b in zip(src, tgt, strict=True):
-                yield dict(src=a.strip().decode("utf-8"), tgt=b.strip().decode("utf-8"), sco=1.0)
+                yield {
+                    "src": a.strip().decode("utf-8"),
+                    "tgt": b.strip().decode("utf-8"),
+                    "sco": 1.0,
+                }
 
 
 class TrainingMixer(AdaptiveWeightedMixer):
@@ -50,9 +54,15 @@ class TrainingMixer(AdaptiveWeightedMixer):
         for _ in range(self.next_source):
             next(order)
         while True:
-            self.cursor = dict(offsets={name: it.corpus.position() for name, it in self.iterables.items()},
-                               next_source=self.next_source, credit=self.credit.copy(),
-                               shuffle=self.shuffler.random_state, batches=0)
+            self.cursor = {
+                "offsets": {
+                    name: it.corpus.position() for name, it in self.iterables.items()
+                },
+                "next_source": self.next_source,
+                "credit": self.credit.copy(),
+                "shuffle": self.shuffler.random_state,
+                "batches": 0,
+            }
             if self.cyclic:
                 # The basic unweighted mixer visits each source once per cycle.
                 self.next_source = (self.next_source + self.bucket_size) % len(self.weights)

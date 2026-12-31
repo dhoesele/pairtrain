@@ -17,11 +17,29 @@ from pairtrain.training import BestCheckpoint, prepare_plan, training_log
 
 
 def machine(ram=24 * 1024, vram=12 * 1024):
-    return dict(cpu=dict(physical_cores=4, logical_cpus=8, available_cpus=6),
-                ram=dict(total_bytes=32 << 30, available_bytes=ram * MIB,
-                         limit_bytes=32 << 30, usable_bytes=ram * MIB),
-                gpus=[dict(name="GPU 0", cuda_index=0, free_bytes=vram * MIB, total_bytes=16 << 30),
-                      dict(name="GPU 1", cuda_index=1, free_bytes=24 << 30, total_bytes=32 << 30)])
+    return {
+        "cpu": {"physical_cores": 4, "logical_cpus": 8, "available_cpus": 6},
+        "ram": {
+            "total_bytes": 32 << 30,
+            "available_bytes": ram * MIB,
+            "limit_bytes": 32 << 30,
+            "usable_bytes": ram * MIB,
+        },
+        "gpus": [
+            {
+                "name": "GPU 0",
+                "cuda_index": 0,
+                "free_bytes": vram * MIB,
+                "total_bytes": 16 << 30,
+            },
+            {
+                "name": "GPU 1",
+                "cuda_index": 1,
+                "free_bytes": 24 << 30,
+                "total_bytes": 32 << 30,
+            },
+        ],
+    }
 
 
 class HardwareTests(unittest.TestCase):
@@ -33,10 +51,23 @@ class HardwareTests(unittest.TestCase):
         torch.cuda.get_device_name.side_effect = ["first", "second"]
         with patch("pairtrain.hardware._other_gpus", return_value=[]):
             info = system_info(torch)
-        self.assertEqual(info["gpus"], [
-            dict(name="first", cuda_index=0, free_bytes=120, total_bytes=400),
-            dict(name="second", cuda_index=1, free_bytes=500, total_bytes=600),
-        ])
+        self.assertEqual(
+            info["gpus"],
+            [
+                {
+                    "name": "first",
+                    "cuda_index": 0,
+                    "free_bytes": 120,
+                    "total_bytes": 400,
+                },
+                {
+                    "name": "second",
+                    "cuda_index": 1,
+                    "free_bytes": 500,
+                    "total_bytes": 600,
+                },
+            ],
+        )
         self.assertGreater(info["cpu"]["available_cpus"], 0)
         self.assertGreaterEqual(info["ram"]["total_bytes"], info["ram"]["usable_bytes"])
 
@@ -80,7 +111,7 @@ class MemoryTests(unittest.TestCase):
         for label in ["Insufficient RAM and VRAM", "AdamW", "attention", "15%", "GPU 0",
                       "RAM shortfall", "VRAM shortfall", "512.00 MiB", "256.00 MiB"]:
             self.assertIn(label, message)
-        for kind, cost in plan["memory"].items():
+        for cost in plan["memory"].values():
             self.assertFalse(cost["fits"])
             self.assertEqual(cost["budget_bytes"], cost["available_bytes"] * 85 // 100)
             self.assertEqual(cost["shortfall_bytes"], cost["required_bytes"] - cost["budget_bytes"])
@@ -160,12 +191,17 @@ class MemoryTests(unittest.TestCase):
                 torch = Mock()
                 torch.cuda.max_memory_reserved.return_value = peak * MIB
                 torch.cuda.mem_get_info.return_value = before * MIB, 16 << 30
-                with patch("pairtrain.training.prepare", return_value=(plan, object())), \
-                        patch("pairtrain.training.trial") as probe, redirect_stderr(io.StringIO()), \
-                        patch("pairtrain.training.system_info", side_effect=[machine(vram=before),
-                                                                           machine(vram=after)]):
-                    with self.assertRaisesRegex(ValueError, "VRAM shortfall"):
-                        prepare_plan(None, None, Report(), args, {}, root, None, torch)
+                with (
+                    patch("pairtrain.training.prepare", return_value=(plan, object())),
+                    patch("pairtrain.training.trial") as probe,
+                    redirect_stderr(io.StringIO()),
+                    patch(
+                        "pairtrain.training.system_info",
+                        side_effect=[machine(vram=before), machine(vram=after)],
+                    ),
+                    self.assertRaisesRegex(ValueError, "VRAM shortfall"),
+                ):
+                    prepare_plan(None, None, Report(), args, {}, root, None, torch)
                 self.assertEqual(probe.call_count, expected_trials)
                 self.assertFalse(json.loads((root / "plan.json").read_text())["admitted"])
                 self.assertFalse((root / "checkpoints").exists())

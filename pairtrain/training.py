@@ -9,13 +9,31 @@ from collections import Counter
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 
-from .checkpoints import (BestCheckpoint, fingerprint, for_export, read, recovery, save,
-                          stage_recovery)
+from .checkpoints import (
+    BestCheckpoint,
+    fingerprint,
+    for_export,
+    read,
+    recovery,
+    save,
+    stage_recovery,
+)
 from .data import Corpus, Filters
 from .hardware import describe, inventory, system_info
 from .memory import calculation, check_memory, is_cuda_oom, measure_cuda
 from .prepare import prepare
 from .settings import bucket_size, compute_dtype, resolve
+
+__all__ = [
+    "BestCheckpoint",
+    "admit",
+    "eole_config",
+    "prepare_plan",
+    "resume",
+    "run",
+    "training_log",
+    "trial",
+]
 
 
 def eole_config(plan, root, device):
@@ -24,7 +42,11 @@ def eole_config(plan, root, device):
     size = plan["pieces"] + 4
 
     def dataset(name, weight):
-        return dict(path_src=str(root / f"{name}.src"), path_tgt=str(root / f"{name}.tgt"), weight=weight)
+        return {
+            "path_src": str(root / f"{name}.src"),
+            "path_tgt": str(root / f"{name}.tgt"),
+            "weight": weight,
+        }
 
     # Eole restarts each training iterator independently. Empty iterators cannot be sampled.
     if "sources" in plan:
@@ -34,33 +56,64 @@ def eole_config(plan, root, device):
     weighted = any(source["weight"] != 1 for source in data.values())
     if plan["counts"].get("valid"):
         data["valid"] = dataset("valid", 1)
-    model = dict(
-        architecture="transformer", hidden_size=m["hidden_size"], heads=m["heads"],
-        transformer_ff=m["feed_forward_size"],
-        encoder={"layers": m["encoder_layers"]}, decoder={"layers": m["decoder_layers"]},
-        embeddings=dict(word_vec_size=m["hidden_size"], position_encoding_type="SinusoidalInterleaved"),
-        share_embeddings=True, share_decoder_embeddings=True,
-    )
-    training = dict(
-        model_path=str(root / "checkpoints"), world_size=1, gpu_ranks=[] if device == "cpu" else [0],
-        compute_dtype=compute_dtype(t, device), use_amp=bool(t["mixed_precision"]),
-        optim="adamw", decay_method=t["schedule"],
-        learning_rate=t["learning_rate"], train_steps=t["max_steps"],
-        valid_steps=t["validation_interval"], save_checkpoint_steps=t["validation_interval"],
-        early_stopping=t["early_stopping"] if "valid" in data else 0, early_stopping_criteria=["ppl"],
-        keep_checkpoint=t["keep_checkpoints"], batch_type="tokens", batch_size=t["batch_tokens"],
-        valid_batch_size=t["batch_tokens"], bucket_size=bucket_size(plan),
-        adjust_corpus_weights=weighted,
-        num_workers=0, accum_count=[t["accumulation"]], accum_steps=[0],
-        normalization="tokens", dropout=[t["dropout"]], attention_dropout=[t["dropout"]],
-    )
+    model = {
+        "architecture": "transformer",
+        "hidden_size": m["hidden_size"],
+        "heads": m["heads"],
+        "transformer_ff": m["feed_forward_size"],
+        "encoder": {"layers": m["encoder_layers"]},
+        "decoder": {"layers": m["decoder_layers"]},
+        "embeddings": {
+            "word_vec_size": m["hidden_size"],
+            "position_encoding_type": "SinusoidalInterleaved",
+        },
+        "share_embeddings": True,
+        "share_decoder_embeddings": True,
+    }
+    training = {
+        "model_path": str(root / "checkpoints"),
+        "world_size": 1,
+        "gpu_ranks": [] if device == "cpu" else [0],
+        "compute_dtype": compute_dtype(t, device),
+        "use_amp": bool(t["mixed_precision"]),
+        "optim": "adamw",
+        "decay_method": t["schedule"],
+        "learning_rate": t["learning_rate"],
+        "train_steps": t["max_steps"],
+        "valid_steps": t["validation_interval"],
+        "save_checkpoint_steps": t["validation_interval"],
+        "early_stopping": t["early_stopping"] if "valid" in data else 0,
+        "early_stopping_criteria": ["ppl"],
+        "keep_checkpoint": t["keep_checkpoints"],
+        "batch_type": "tokens",
+        "batch_size": t["batch_tokens"],
+        "valid_batch_size": t["batch_tokens"],
+        "bucket_size": bucket_size(plan),
+        "adjust_corpus_weights": weighted,
+        "num_workers": 0,
+        "accum_count": [t["accumulation"]],
+        "accum_steps": [0],
+        "normalization": "tokens",
+        "dropout": [t["dropout"]],
+        "attention_dropout": [t["dropout"]],
+    }
     if t["schedule"] == "noam":
         training["warmup_steps"] = t["warmup_steps"]
     interval = min(t["max_steps"], max(100, t["max_steps"] // 200))
-    return dict(seed=t["seed"], report_every=interval,
-                src_vocab=vocab, tgt_vocab=vocab, share_vocab=True, vocab_size_multiple=1,
-                src_vocab_size=size, tgt_vocab_size=size, transforms=[], data=data,
-                model=model, training=training)
+    return {
+        "seed": t["seed"],
+        "report_every": interval,
+        "src_vocab": vocab,
+        "tgt_vocab": vocab,
+        "share_vocab": True,
+        "vocab_size_multiple": 1,
+        "src_vocab_size": size,
+        "tgt_vocab_size": size,
+        "transforms": [],
+        "data": data,
+        "model": model,
+        "training": training,
+    }
 
 
 def trial(plan, root, device):
@@ -84,9 +137,15 @@ def trial(plan, root, device):
         try:
             vocab = context.vocabs["tgt"]
             token = len(vocab) - 1
-            example = dict(src={"src_ids": [token] * length},
-                           tgt={"tgt_ids": [vocab["<s>"]] + [token] * (length - 2) + [vocab["</s>"]]},
-                           cid=next(iter(settings["data"])), cid_line_number=0, sco=1.0)
+            example = {
+                "src": {"src_ids": [token] * length},
+                "tgt": {
+                    "tgt_ids": [vocab["<s>"]] + [token] * (length - 2) + [vocab["</s>"]]
+                },
+                "cid": next(iter(settings["data"])),
+                "cid_line_number": 0,
+                "sco": 1.0,
+            }
             batch = [(example, i) for i in range(rows)]
             # Bound the trial because Eole can skip an OOM update without advancing the step.
             batches = ((tensorify(context.vocabs, batch, device), 0)
@@ -140,7 +199,11 @@ def resume(args, config, filters):
         args.threads = args.threads or plan["threads"]
         plan["threads"] = args.threads
         report = read(source / "report.json")
-        output = dict(direction=plan["direction"], inputs=plan["inputs"], report=report)
+        output = {
+            "direction": plan["direction"],
+            "inputs": plan["inputs"],
+            "report": report,
+        }
         corpus = Corpus((), *plan["direction"])
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"Invalid recovery data in {args.resume}: {error}") from error
@@ -168,6 +231,7 @@ def run(corpora, filters, report, args, config, *, prepared=None):
             import sentencepiece as spm
             from ctranslate2.converters.eole_ct2 import EoleConverter
             from eole.config.run import TrainConfig
+
             from .backend import train
     except ImportError as error:
         raise RuntimeError(f"Training dependencies missing ({error}). See README for CPU setup.") from error

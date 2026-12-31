@@ -29,7 +29,11 @@ class SourcesTests(unittest.TestCase):
 
     def call(self, action, *args, status=0):
         out, err = io.StringIO(), io.StringIO()
-        ram = dict(total_bytes=8 << 30, available_bytes=6 << 30, usable_bytes=6 << 30)
+        ram = {
+            "total_bytes": 8 << 30,
+            "available_bytes": 6 << 30,
+            "usable_bytes": 6 << 30,
+        }
         with redirect_stdout(out), redirect_stderr(err), \
                 patch("pairtrain.cli.system_info", return_value={"ram": ram}):
             code = main([action, "--config", str(self.config), *map(str, args)])
@@ -76,7 +80,15 @@ class SourcesTests(unittest.TestCase):
         self.assertEqual(self.call("check", *flags, status=1), one)
         report = many["report"]
         self.assertEqual((report["rows"], report["kept"]), (23, 18))
-        self.assertEqual(report["reasons"], dict(duplicate=2, tsv_columns=1, invalid_utf8=1, unsafe_character=1))
+        self.assertEqual(
+            report["reasons"],
+            {
+                "duplicate": 2,
+                "tsv_columns": 1,
+                "invalid_utf8": 1,
+                "unsafe_character": 1,
+            },
+        )
         self.assertEqual([(s["rows"], s["kept"]) for s in report["sources"]], [(16, 16), (4, 1), (3, 1)])
         self.assertEqual([(e["source_index"], e["row"]) for e in report["examples"]],
                          [(2, 1), (2, 2), (2, 4), (3, 1), (3, 3)])

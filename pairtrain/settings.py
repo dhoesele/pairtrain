@@ -103,8 +103,8 @@ def _validate_sources(sources, section):
         raise ValueError(f"Provide at least one [[{section}]] table.")
     for index, entry in enumerate(sources, 1):
         label = f"{section}[{index}]"
-        if not isinstance(entry, dict):
-            raise ValueError(f"{label} must be a [[{section}]] table.")
+        if not isinstance(entry, dict) or not entry:
+            raise ValueError(f"{label} must be a nonempty [[{section}]] table.")
         keys = entry.keys() - ({"weight"} if section == "sources" else set())
         unknown = keys - {"source", "target", "pairs", "zip"}
         if unknown:
@@ -199,8 +199,12 @@ def bucket_size(plan):
 
 
 def architecture(preset, overrides):
-    model = dict(encoder_layers=preset.encoder, decoder_layers=preset.decoder,
-                 hidden_size=preset.width, heads=preset.heads)
+    model = {
+        "encoder_layers": preset.encoder,
+        "decoder_layers": preset.decoder,
+        "hidden_size": preset.width,
+        "heads": preset.heads,
+    }
     model.update(overrides)
     model.setdefault("feed_forward_size", model["hidden_size"] * 4)
     if model["hidden_size"] % model["heads"] or model["hidden_size"] % 2:
@@ -233,12 +237,20 @@ def resolve(mode, pairs, config, tokens=None, *, preset=None, valid=None):
     spec = DEMO if demo else PRESETS[name]
     model = architecture(spec, model_fields)
 
-    training = dict(batch_tokens=256 if demo else 2048,
-                    mixed_precision=False, schedule="none", keep_checkpoints=10,
-                    average_checkpoints=1, checkpoint_selection="best",
-                    seed=17, max_length=256, dropout=0.0 if demo else 0.1,
-                    accumulation=spec.accumulation, vocab_size=spec.vocab_size,
-                    early_stopping=spec.patience)
+    training = {
+        "batch_tokens": 256 if demo else 2048,
+        "mixed_precision": False,
+        "schedule": "none",
+        "keep_checkpoints": 10,
+        "average_checkpoints": 1,
+        "checkpoint_selection": "best",
+        "seed": 17,
+        "max_length": 256,
+        "dropout": 0.0 if demo else 0.1,
+        "accumulation": spec.accumulation,
+        "vocab_size": spec.vocab_size,
+        "early_stopping": spec.patience,
+    }
     training.update(config.get("training", {}))
     if training["mixed_precision"] is True:
         training["mixed_precision"] = "fp16"
@@ -255,13 +267,24 @@ def resolve(mode, pairs, config, tokens=None, *, preset=None, valid=None):
     if training["batch_tokens"] < training["max_length"]:
         raise ValueError("batch_tokens must cover at least one max_length sequence.")
     precision = config.get("export", {}).get("precision", "float32" if demo else "auto")
-    sp = dict(sample_pairs=SAMPLE_PAIRS, sample_bytes=SAMPLE_BYTES, split_digits=False)
+    sp = {
+        "sample_pairs": SAMPLE_PAIRS,
+        "sample_bytes": SAMPLE_BYTES,
+        "split_digits": False,
+    }
     sp.update(config.get("sentencepiece", {}))
     sp.setdefault("nbest_size", -1 if "alpha" in sp else 0)
     if sp["nbest_size"]:
         sp.setdefault("alpha", 0.1)
-    plan = dict(mode=mode, preset=name, pairs=pairs, model=model, training=training,
-                sentencepiece=sp, export=dict(precision=precision))
+    plan = {
+        "mode": mode,
+        "preset": name,
+        "pairs": pairs,
+        "model": model,
+        "training": training,
+        "sentencepiece": sp,
+        "export": {"precision": precision},
+    }
     if pairs is None:
         return plan
     batch = training["batch_tokens"] * training["accumulation"]

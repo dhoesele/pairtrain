@@ -73,9 +73,17 @@ def _budget(parts, available, peak=0):
     budget = available * (100 - RESERVE_PERCENT) // 100
     estimate = sum(parts.values())
     required = max(estimate, peak)
-    return dict(components_bytes=parts, estimate_bytes=estimate, peak_bytes=peak,
-                required_bytes=required, available_bytes=available, reserve_bytes=available - budget,
-                budget_bytes=budget, shortfall_bytes=max(0, required - budget), fits=required <= budget)
+    return {
+        "components_bytes": parts,
+        "estimate_bytes": estimate,
+        "peak_bytes": peak,
+        "required_bytes": required,
+        "available_bytes": available,
+        "reserve_bytes": available - budget,
+        "budget_bytes": budget,
+        "shortfall_bytes": max(0, required - budget),
+        "fits": required <= budget,
+    }
 
 
 def _mib(value):
@@ -88,13 +96,21 @@ def calculation(plan):
     m = plan["model"]
     system = plan["system"]
     name = plan["preset"] if plan["mode"] != "custom" else f"custom based on {plan['preset']}"
-    lines = [f"{name} on {plan['device']}, {m['encoder_layers']} encoder and "
-             f"{m['decoder_layers']} decoder layers, width {m['hidden_size']:,}, "
-             f"{plan['parameters']:,} parameters",
-             f"{t['batch_tokens']:,} tokens per batch, length limit {t['max_length']:,}, "
-             f"accumulation {t['accumulation']}, {plan.get('pieces', t['vocab_size']):,} pieces",
-             "FP32 training state = 4 bytes × (weights + gradients + 2 AdamW moments) "
-             f"× {plan['parameters']:,} parameters"]
+    lines = [
+        (
+            f"{name} on {plan['device']}, {m['encoder_layers']} encoder and "
+            f"{m['decoder_layers']} decoder layers, width {m['hidden_size']:,}, "
+            f"{plan['parameters']:,} parameters"
+        ),
+        (
+            f"{t['batch_tokens']:,} tokens per batch, length limit {t['max_length']:,}, "
+            f"accumulation {t['accumulation']}, {plan.get('pieces', t['vocab_size']):,} pieces"
+        ),
+        (
+            "FP32 training state = 4 bytes × (weights + gradients + 2 AdamW moments) "
+            f"× {plan['parameters']:,} parameters"
+        ),
+    ]
     if plan["pairs"] is None:
         lines.insert(0, "Pre-scan estimate using the target vocabulary and excluding the data bucket.")
     for resource, cost in plan["memory"].items():

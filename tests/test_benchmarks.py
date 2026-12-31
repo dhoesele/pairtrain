@@ -9,7 +9,16 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from pairtrain.checkpoints import PAYLOAD, WEIGHTS, candidates, for_export, preserve, read, save, steps
+from pairtrain.checkpoints import (
+    PAYLOAD,
+    WEIGHTS,
+    candidates,
+    for_export,
+    preserve,
+    read,
+    save,
+    steps,
+)
 from pairtrain.cli import main
 from pairtrain.memory import check_memory
 from pairtrain.prepare import _sample
@@ -18,8 +27,18 @@ from pairtrain.settings import overrides, resolve
 from pairtrain.training import eole_config
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
-RAM = dict(total_bytes=32 << 30, available_bytes=24 << 30, usable_bytes=24 << 30)
-MACHINE = dict(ram=RAM, gpus=[dict(name="GPU", cuda_index=0, free_bytes=12 << 30, total_bytes=16 << 30)])
+RAM = {"total_bytes": 32 << 30, "available_bytes": 24 << 30, "usable_bytes": 24 << 30}
+MACHINE = {
+    "ram": RAM,
+    "gpus": [
+        {
+            "name": "GPU",
+            "cuda_index": 0,
+            "free_bytes": 12 << 30,
+            "total_bytes": 16 << 30,
+        }
+    ],
+}
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -50,8 +69,15 @@ class BenchmarkTests(unittest.TestCase):
             self.assertFalse(training["use_amp"])
             self.assertEqual(training["decay_method"], "none")
             self.assertEqual(plan["training"]["average_checkpoints"], 1)
-            self.assertEqual(plan["sentencepiece"], dict(sample_pairs=100000, sample_bytes=32 << 20,
-                                                         split_digits=False, nbest_size=0))
+            self.assertEqual(
+                plan["sentencepiece"],
+                {
+                    "sample_pairs": 100000,
+                    "sample_bytes": 32 << 20,
+                    "split_digits": False,
+                    "nbest_size": 0,
+                },
+            )
 
         self.config.write_text("""[training]
 schedule = "noam"
@@ -182,14 +208,29 @@ zip = "valid.zip"
         folder.mkdir()
         for name in PAYLOAD:
             (folder / name).write_text("{}")
-        save(folder / "config.json", dict(training=dict(compute_dtype="bf16", use_amp=True)))
+        save(
+            folder / "config.json",
+            {"training": {"compute_dtype": "bf16", "use_amp": True}},
+        )
         sizes = {name: (folder / name).stat().st_size for name in PAYLOAD}
-        save(folder / "progress.json", dict(step=step, validation_perplexity=score, stopped_early=False,
-                                            fingerprint="a" * 64, sizes=sizes))
+        save(
+            folder / "progress.json",
+            {
+                "step": step,
+                "validation_perplexity": score,
+                "stopped_early": False,
+                "fingerprint": "a" * 64,
+                "sizes": sizes,
+            },
+        )
         return folder
 
     def test_partial_progress_and_damaged_pinned_model_fall_back_to_complete_step(self):
-        training = dict(average_checkpoints=1, checkpoint_selection="best", early_stopping=2)
+        training = {
+            "average_checkpoints": 1,
+            "checkpoint_selection": "best",
+            "early_stopping": 2,
+        }
         first = self.checkpoint(1, 1.5)
         best = self.root / "best"
         preserve(first, best)
@@ -206,7 +247,11 @@ zip = "valid.zip"
             self.assertEqual(candidates(self.root, training)[0][0], 2)
 
     def test_ranking_latest_fallback_and_inference_config(self):
-        training = dict(average_checkpoints=2, checkpoint_selection="best", early_stopping=0)
+        training = {
+            "average_checkpoints": 2,
+            "checkpoint_selection": "best",
+            "early_stopping": 0,
+        }
         for step, score in [(2, 12.3), (10, 4.5), (11, 5.0)]:
             self.checkpoint(step, score)
         (self.root / "step_50").mkdir()
@@ -230,7 +275,7 @@ zip = "valid.zip"
 
 class SamplingTests(unittest.TestCase):
     class Vocab:
-        pieces = ["<unk>", "a", "b", "ab"]
+        pieces = ("<unk>", "a", "b", "ab")
 
         def get_score(self, i):
             return 0 if i == 3 else -math.log(2)
