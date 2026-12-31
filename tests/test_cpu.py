@@ -1,4 +1,5 @@
 """CPU training and export tests."""
+
 import importlib.util
 import json
 import os
@@ -21,7 +22,10 @@ from pairtrain.settings import resolve
 from pairtrain.training import eole_config
 
 HOME = Path(__file__).resolve().parents[1]
-DEPS = all(importlib.util.find_spec(m) for m in ("eole", "torch", "sentencepiece", "ctranslate2"))
+DEPS = all(
+    importlib.util.find_spec(m)
+    for m in ("eole", "torch", "sentencepiece", "ctranslate2")
+)
 
 
 @unittest.skipUnless(DEPS, "requires training extras")
@@ -83,14 +87,20 @@ assert x.grad.item() == 3
         src, tgt = HOME / "examples/tiny.en", HOME / "examples/tiny.de"
         path = self.train(src, tgt, "--mode", "demo")["package"]
         with zipfile.ZipFile(path) as z:
-            folder, = {s.split("/")[0] for s in z.namelist()}
+            (folder,) = {s.split("/")[0] for s in z.namelist()}
             meta = json.loads(z.read(folder + "/metadata.json"))
             self.assertEqual((meta["from_code"], meta["to_code"]), ("en", "de"))
             self.assertIsNone(z.testzip())
             self.assertIn(folder + "/model/model.bin", z.namelist())
-            self.assertTrue(all(not s.endswith((".tsv", ".src", ".tgt", ".pt", ".safetensors"))
-                                for s in z.namelist()))
-        predicted = translate(path, src.read_text(encoding="utf-8").splitlines(), threads=2)
+            self.assertTrue(
+                all(
+                    not s.endswith((".tsv", ".src", ".tgt", ".pt", ".safetensors"))
+                    for s in z.namelist()
+                )
+            )
+        predicted = translate(
+            path, src.read_text(encoding="utf-8").splitlines(), threads=2
+        )
         references = tgt.read_text(encoding="utf-8").splitlines()
         # Memorization is intentional. Catch broken vocabularies and constant output.
         self.assertGreaterEqual(sum(a == b for a, b in zip(predicted, references)), 12)
@@ -103,8 +113,12 @@ assert x.grad.item() == 3
         bad = self.root / "bad.tsv"
         bad.write_bytes(b"bad\xff\twrong\n" + b"word " * 400 + b"\tgut\n")
         extra = self.root / "extra.tsv"
-        extra.write_bytes((HOME / "examples/extra.tsv").read_bytes() +
-                          "The key is blue.\tDer Schlüssel ist blau.\n".encode() + b"long\t" + b"wort " * 400)
+        extra.write_bytes(
+            (HOME / "examples/extra.tsv").read_bytes()
+            + "The key is blue.\tDer Schlüssel ist blau.\n".encode()
+            + b"long\t"
+            + b"wort " * 400
+        )
         config = self.root / "weighted.toml"
         config.write_text(f"""[data]
 from = "en"
@@ -113,26 +127,38 @@ to = "de"
 pairs = "bad.tsv"
 weight = 10
 [[sources]]
-source = "{HOME / 'examples/tiny.en'}"
-target = "{HOME / 'examples/tiny.de'}"
+source = "{HOME / "examples/tiny.en"}"
+target = "{HOME / "examples/tiny.de"}"
 [[sources]]
 pairs = "extra.tsv"
 weight = 3
 """)
-        result = self.train("--config", config, "--mode", "demo", "--clean", "--deduplicate")
+        result = self.train(
+            "--config", config, "--mode", "demo", "--clean", "--deduplicate"
+        )
         report = result["report"]
         self.assertEqual((report["rows"], report["kept"]), (28, 24))
         self.assertEqual([s["kept"] for s in report["sources"]], [0, 16, 8])
-        errors = [(r["source_index"], r["row"], r["file"]) for r in report["examples"]
-                  if r["reason"] == "token_length"]
+        errors = [
+            (r["source_index"], r["row"], r["file"])
+            for r in report["examples"]
+            if r["reason"] == "token_length"
+        ]
         self.assertEqual(errors, [(1, 2, str(bad)), (3, 10, str(extra))])
         plan = json.loads(Path(result["plan"]).read_text())
         self.assertEqual([s["share"] for s in plan["sources"]], [0.0, 0.25, 0.75])
         settings = json.loads((self.run_dir / "eole.json").read_text())
-        self.assertEqual({k: v["weight"] for k, v in settings["data"].items()}, {"train_2": 1, "train_3": 3})
+        self.assertEqual(
+            {k: v["weight"] for k, v in settings["data"].items()},
+            {"train_2": 1, "train_3": 3},
+        )
         for name, count in (("train_2", 16), ("train_3", 8)):
             for side in ("src", "tgt"):
-                lines = Path(settings["data"][name]["path_" + side]).read_text(encoding="utf-8").splitlines()
+                lines = (
+                    Path(settings["data"][name]["path_" + side])
+                    .read_text(encoding="utf-8")
+                    .splitlines()
+                )
                 self.assertEqual(len(lines), count)
         self.assertTrue(Path(result["package"]).is_file())
         self.assertEqual(json.loads((self.run_dir / "report.json").read_text()), report)
@@ -166,9 +192,14 @@ assert counts["train_2"] > 0 and counts["train_3"] == 3 * counts["train_2"], cou
 
     def check_consumer(self, path, src, predicted):
         # Isolate all package paths and caches from the user's installed models.
-        env = dict(os.environ, HOME=str(self.root), ARGOS_PACKAGES_DIR=str(self.root / "packages"),
-                   XDG_DATA_HOME=str(self.root / "data"), XDG_CACHE_HOME=str(self.root / "cache"),
-                   XDG_CONFIG_HOME=str(self.root / "config"))
+        env = dict(
+            os.environ,
+            HOME=str(self.root),
+            ARGOS_PACKAGES_DIR=str(self.root / "packages"),
+            XDG_DATA_HOME=str(self.root / "data"),
+            XDG_CACHE_HOME=str(self.root / "cache"),
+            XDG_CONFIG_HOME=str(self.root / "config"),
+        )
         probe = """
 import json, sys, zipfile
 from pathlib import Path
@@ -209,8 +240,15 @@ print(json.dumps([model.tokenizer.decode(item.hypotheses[0]).strip() for item in
     def test_refuse_oversized_model_before_backend(self):
         config = self.root / "impossible.toml"
         config.write_text("[model]\nhidden_size = 32768\n")
-        error = self.train(HOME / "examples/tiny.en", HOME / "examples/tiny.de",
-                           "--mode", "custom", "--config", config, status=2)
+        error = self.train(
+            HOME / "examples/tiny.en",
+            HOME / "examples/tiny.de",
+            "--mode",
+            "custom",
+            "--config",
+            config,
+            status=2,
+        )
         self.assertIn("Training refused", error)
         self.assertIn("RAM shortfall", error)
         self.assertIn("AdamW", error)
@@ -224,7 +262,11 @@ print(json.dumps([model.tokenizer.decode(item.hypotheses[0]).strip() for item in
 
     def test_best_checkpoint_with_validation(self):
         for language in ("en", "de"):
-            lines = (HOME / f"examples/tiny.{language}").read_text(encoding="utf-8").splitlines()
+            lines = (
+                (HOME / f"examples/tiny.{language}")
+                .read_text(encoding="utf-8")
+                .splitlines()
+            )
             numbered = "".join(f"{i}. {lines[i % len(lines)]}\n" for i in range(1100))
             (self.root / f"numbered.{language}").write_text(numbered, encoding="utf-8")
         config = self.root / "early.toml"
@@ -240,26 +282,40 @@ max_steps = 500
 validation_interval = 10
 early_stopping = 2
 """)
-        result = self.train(self.root / "numbered.en", self.root / "numbered.de",
-                            "--mode", "custom", "--config", config)
+        result = self.train(
+            self.root / "numbered.en",
+            self.root / "numbered.de",
+            "--mode",
+            "custom",
+            "--config",
+            config,
+        )
         self.assertTrue(result["stopped_early"])
         self.assertLess(result["steps"], 500)
         self.assertLess(result["selected_step"], result["steps"])
         self.assertGreater(result["best_validation_perplexity"], 0)
         self.assertTrue(Path(result["package"]).is_file())
-        self.assertTrue((self.run_dir / "checkpoints/best/model.00.safetensors").is_file())
+        self.assertTrue(
+            (self.run_dir / "checkpoints/best/model.00.safetensors").is_file()
+        )
 
         # One of two patience checks has elapsed at the preceding checkpoint.
         original = self.run_dir
         self.run_dir = self.root / "continued"
-        resumed = self.train("--resume", original / "checkpoints" / f"step_{result['steps'] - 10}")
+        resumed = self.train(
+            "--resume", original / "checkpoints" / f"step_{result['steps'] - 10}"
+        )
         self.assertTrue(resumed["stopped_early"])
         self.assertEqual(resumed["steps"], result["steps"])
         self.assertEqual(resumed["selected_step"], result["selected_step"])
-        self.assertEqual(resumed["best_validation_perplexity"], result["best_validation_perplexity"])
+        self.assertEqual(
+            resumed["best_validation_perplexity"], result["best_validation_perplexity"]
+        )
 
     def test_config_only_training_keeps_duplicates_in_one_unweighted_split(self):
-        examples = (HOME / "examples/extra.tsv").read_text(encoding="utf-8").splitlines()
+        examples = (
+            (HOME / "examples/extra.tsv").read_text(encoding="utf-8").splitlines()
+        )
         pairs = [f"{i} " + examples[i % len(examples)] for i in range(400)]
         (self.root / "sample.tsv").write_text("\n".join(pairs), encoding="utf-8")
         # Neither source alone meets the holdout threshold. The same 400
@@ -295,9 +351,14 @@ precision = "float32"
         plan = json.loads(Path(result["plan"]).read_text())
         self.assertEqual(plan["mode"], "custom")
         data = json.loads((self.run_dir / "eole.json").read_text())["data"]
-        self.assertEqual({k: v["weight"] for k, v in data.items()}, {"train": 2, "train_2": 5, "valid": 1})
+        self.assertEqual(
+            {k: v["weight"] for k, v in data.items()},
+            {"train": 2, "train_2": 5, "valid": 1},
+        )
         for split in ("valid", "test"):
-            lines = (self.run_dir / f"{split}.tsv").read_text(encoding="utf-8").splitlines()
+            lines = (
+                (self.run_dir / f"{split}.tsv").read_text(encoding="utf-8").splitlines()
+            )
             n = first["splits"][split]
             self.assertGreater(n, 0)
             self.assertEqual(plan["counts"][split], 2 * n)
@@ -306,10 +367,16 @@ precision = "float32"
 
     def test_mixed_data_clean_and_disposable_trial(self):
         src, tgt = self.root / "dirty.en", self.root / "dirty.de"
-        src.write_bytes((HOME / "examples/tiny.en").read_bytes().rstrip() +
-                        b"\nwrong\xff\ninvalid\nlong\nunmatched tail\n")
-        tgt.write_bytes((HOME / "examples/tiny.de").read_bytes().rstrip() +
-                        b"\nwrong\nbad\x00\n" + b"word " * 400 + b"\n")
+        src.write_bytes(
+            (HOME / "examples/tiny.en").read_bytes().rstrip()
+            + b"\nwrong\xff\ninvalid\nlong\nunmatched tail\n"
+        )
+        tgt.write_bytes(
+            (HOME / "examples/tiny.de").read_bytes().rstrip()
+            + b"\nwrong\nbad\x00\n"
+            + b"word " * 400
+            + b"\n"
+        )
         result = self.train(src, tgt, "--mode", "demo", "--clean", "--max-rows", "19")
         report = result["report"]
         self.assertTrue(report["limited"])
@@ -332,7 +399,9 @@ precision = "float32"
         scratch = self.root / "trial"
         scratch.mkdir()
         for name in ("vocab.txt", "train.src", "train.tgt"):
-            (scratch / name).write_bytes((self.run_dir / name).read_bytes() if name == "vocab.txt" else b"")
+            (scratch / name).write_bytes(
+                (self.run_dir / name).read_bytes() if name == "vocab.txt" else b""
+            )
         code = """
 import json, sys, torch
 from pathlib import Path
@@ -353,7 +422,10 @@ with training_log():
             check=False,
         )
         self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertEqual(sorted(p.name for p in scratch.iterdir()), ["train.src", "train.tgt", "vocab.txt"])
+        self.assertEqual(
+            sorted(p.name for p in scratch.iterdir()),
+            ["train.src", "train.tgt", "vocab.txt"],
+        )
 
     def test_bad_zip_rejected(self):
         zpath = self.root / "bad.zip"
@@ -364,12 +436,21 @@ with training_log():
 
     def test_external_validation_uses_full_holdout_and_preserves_line_numbers(self):
         import sentencepiece as spm
+
         corpus = Corpus.resolve([HOME / "examples/tiny.en", HOME / "examples/tiny.de"])
         valid = self.root / "held-out.tsv"
         row = (HOME / "examples/extra.tsv").read_bytes().splitlines()[0] + b"\n"
-        valid.write_bytes(row * 5001 + b"\tempty\n" + b"very long\t" + b"Wort " * 400 + b"\n")
-        args = SimpleNamespace(mode="custom", threads=1, max_rows=None, preset=None, clean=True,
-                               validation=(Corpus.resolve([], valid, "en", "de"),))
+        valid.write_bytes(
+            row * 5001 + b"\tempty\n" + b"very long\t" + b"Wort " * 400 + b"\n"
+        )
+        args = SimpleNamespace(
+            mode="custom",
+            threads=1,
+            max_rows=None,
+            preset=None,
+            clean=True,
+            validation=(Corpus.resolve([], valid, "en", "de"),),
+        )
         config = {"sentencepiece": {"nbest_size": 4, "alpha": 0.1, "sample_pairs": 8}}
         runs = []
         with redirect_stderr(StringIO()):
@@ -377,48 +458,77 @@ with training_log():
                 directory = self.root / name
                 directory.mkdir()
                 report = Report()
-                plan, tokenizer = prepare((corpus,), Filters(), report, args, config, directory, spm)
+                plan, tokenizer = prepare(
+                    (corpus,), Filters(), report, args, config, directory, spm
+                )
                 runs.append(directory)
         self.assertEqual((plan["pairs"], plan["counts"]["valid"]), (16, 5001))
         self.assertEqual(plan["sentencepiece"]["sampled_pairs"], 8)
         self.assertEqual(report.sources[0].splits, {"train": 16})
         self.assertEqual(report.kept, 16)
         self.assertEqual(report.validation.kept, 5001)
-        self.assertEqual([(ex["row"], ex["reason"]) for ex in report.validation.examples],
-                         [(5002, "empty"), (5003, "token_length")])
+        self.assertEqual(
+            [(ex["row"], ex["reason"]) for ex in report.validation.examples],
+            [(5002, "empty"), (5003, "token_length")],
+        )
         self.assertEqual((runs[0] / "valid.tsv").read_bytes(), row * 5001)
         ids = tokenizer.encode(row.decode().split("\t")[0], out_type=int)
         expected = " ".join(tokenizer.id_to_piece(i) for i in ids)
         self.assertEqual((runs[0] / "valid.src").read_text().splitlines()[0], expected)
         for side in ("src", "tgt"):
-            self.assertEqual((runs[0] / f"train.{side}").read_bytes(), (runs[1] / f"train.{side}").read_bytes())
+            self.assertEqual(
+                (runs[0] / f"train.{side}").read_bytes(),
+                (runs[1] / f"train.{side}").read_bytes(),
+            )
 
     def test_full_corpus_scores_across_multiple_prediction_batches(self):
         from sacrebleu.metrics import BLEU, CHRF
+
         path = self.root / "valid.tsv"
         pairs = (HOME / "examples/extra.tsv").read_text().splitlines() * 40
         path.write_text("\n".join(pairs), encoding="utf-8")
         refs = [row.split("\t")[1] for row in pairs]
-        hypotheses = [tgt if i % 5 == 0 else "Das ist gut." for i, tgt in enumerate(refs)]
+        hypotheses = [
+            tgt if i % 5 == 0 else "Das ist gut." for i, tgt in enumerate(refs)
+        ]
         predictions = iter(hypotheses)
-        with patch("ctranslate2.Translator"), patch("pairtrain.export._predict",
-                side_effect=lambda model, tokenizer, lines: [next(predictions) for _ in lines]) as predict:
+        with (
+            patch("ctranslate2.Translator"),
+            patch(
+                "pairtrain.export._predict",
+                side_effect=lambda model, tokenizer, lines: [
+                    next(predictions) for _ in lines
+                ],
+            ) as predict,
+        ):
             scores = score(None, None, path, 1)
         self.assertEqual(predict.call_count, 3)
         for name, metric in (("bleu", BLEU()), ("chrf", CHRF())):
-            self.assertAlmostEqual(scores[name], metric.corpus_score(hypotheses, [refs]).score)
+            self.assertAlmostEqual(
+                scores[name], metric.corpus_score(hypotheses, [refs]).score
+            )
             self.assertEqual(scores[name + "_signature"], str(metric.get_signature()))
 
     def test_checkpoint_average_and_weighted_resume_are_reproducible(self):
         import torch
         from safetensors.torch import load_file
 
-        src, tgt = [(HOME / f"examples/tiny.{lang}").read_text().splitlines() for lang in ("en", "de")]
+        src, tgt = [
+            (HOME / f"examples/tiny.{lang}").read_text().splitlines()
+            for lang in ("en", "de")
+        ]
         for name, indices in (("general", range(39)), ("small", range(39, 53))):
-            (self.root / f"{name}.tsv").write_text("".join(
-                f"{i+100}. {src[i%16]}\t{i+100}. {tgt[i%16]}\n" for i in indices), encoding="utf-8")
+            (self.root / f"{name}.tsv").write_text(
+                "".join(
+                    f"{i + 100}. {src[i % 16]}\t{i + 100}. {tgt[i % 16]}\n"
+                    for i in indices
+                ),
+                encoding="utf-8",
+            )
         valid = self.root / "validation.tsv"
-        valid.write_text((HOME / "examples/extra.tsv").read_text() + "Ω.\tΩ.\n", encoding="utf-8")
+        valid.write_text(
+            (HOME / "examples/extra.tsv").read_text() + "Ω.\tΩ.\n", encoding="utf-8"
+        )
         config = self.root / "benchmark.toml"
         config.write_text("""[data]
 from = "en"
@@ -464,13 +574,19 @@ precision = "float32"
         self.assertNotIn("Ω", (original / "vocab.txt").read_text())
         self.assertNotRegex((original / "train.src").read_text(), r"\d\d")
         self.assertIn("float32", result["validation"])
-        checkpoints = {info["step"]: info for info in
-                       (read(path) for path in saved.glob("step_*/progress.json"))}
+        checkpoints = {
+            info["step"]: info
+            for info in (read(path) for path in saved.glob("step_*/progress.json"))
+        }
         self.assertEqual(set(checkpoints), {60, 70, 80, 81})
-        expected = sorted(checkpoints, key=lambda step: checkpoints[step]["validation_perplexity"])[:3]
+        expected = sorted(
+            checkpoints, key=lambda step: checkpoints[step]["validation_perplexity"]
+        )[:3]
         self.assertEqual(result["selected_step"], expected[0])
         self.assertEqual(result["averaged_steps"], expected)
-        self.assertAlmostEqual(checkpoints[81]["learning_rate"], 0.21 / (64 * 81) ** 0.5)
+        self.assertAlmostEqual(
+            checkpoints[81]["learning_rate"], 0.21 / (64 * 81) ** 0.5
+        )
         weights = [load_file(saved / f"step_{step}" / WEIGHTS) for step in expected]
         averaged = load_file(saved / "average" / WEIGHTS)
         for key in averaged:
@@ -487,15 +603,22 @@ precision = "float32"
         self.assertEqual(resumed["averaged_steps"], expected)
         self.assertEqual(resumed["report"], result["report"])
         for name in ("step_81", "average"):
-            self.assertEqual((saved / name / WEIGHTS).read_bytes(),
-                             (self.run_dir / "checkpoints" / name / WEIGHTS).read_bytes())
-        optim = torch.load(self.run_dir / "checkpoints/step_81/optimizer.pt", weights_only=True)
+            self.assertEqual(
+                (saved / name / WEIGHTS).read_bytes(),
+                (self.run_dir / "checkpoints" / name / WEIGHTS).read_bytes(),
+            )
+        optim = torch.load(
+            self.run_dir / "checkpoints/step_81/optimizer.pt", weights_only=True
+        )
         self.assertEqual((optim["training_step"], optim["decay_step"]), (82, 82))
         self.assertTrue(Path(resumed["package"]).is_file())
         self.assertTrue((saved / "step_70/optimizer.pt").is_file())
 
         self.run_dir = self.root / "unused"
-        self.assertIn("completed step", self.train("--resume", original, "--max-steps", "70", status=2))
+        self.assertIn(
+            "completed step",
+            self.train("--resume", original, "--max-steps", "70", status=2),
+        )
         self.assertIn("resumable", self.train("--resume", saved / "step_20", status=2))
         (saved / "step_90").mkdir()
         preview = self.train("--resume", original, "--max-steps", "100", "--plan-only")
@@ -509,15 +632,28 @@ precision = "float32"
         self.assertEqual(preview["plan"]["resume"]["step"], 80)
         self.assertIn("resumable", self.train("--resume", saved / "step_81", status=2))
         (original / "vocab.txt").write_text("changed\n")
-        self.assertIn("changed", self.train("--resume", original, "--plan-only", status=2))
+        self.assertIn(
+            "changed", self.train("--resume", original, "--plan-only", status=2)
+        )
 
     def test_mixed_precision_and_noam_with_eole_optimizer(self):
         import torch
         from eole.config.run import TrainConfig
         from eole.utils.optimizers import Optimizer
+
         for dtype, expected in (("fp16", torch.float16), ("bf16", torch.bfloat16)):
-            plan = resolve("custom", 16, {"training": {"schedule": "noam", "warmup_steps": 8,
-                                                        "learning_rate": 2, "mixed_precision": dtype}})
+            plan = resolve(
+                "custom",
+                16,
+                {
+                    "training": {
+                        "schedule": "noam",
+                        "warmup_steps": 8,
+                        "learning_rate": 2,
+                        "mixed_precision": dtype,
+                    }
+                },
+            )
             plan.update(pieces=42, counts={"train": 16})
             config = TrainConfig(**eole_config(plan, self.root, "cuda"))
             optim = Optimizer.from_config(torch.nn.Linear(8, 8), config)
@@ -525,26 +661,37 @@ precision = "float32"
             self.assertEqual(optim.compute_dtype, expected)
             self.assertEqual(config.training.storage_dtype, torch.float32)
             self.assertAlmostEqual(optim.learning_rate(4), 2 * 4 / (256**0.5 * 8**1.5))
-            self.assertAlmostEqual(optim.learning_rate(8), 2 / (256 * 8)**0.5)
-            self.assertAlmostEqual(optim.learning_rate(16), 2 / (256 * 16)**0.5)
+            self.assertAlmostEqual(optim.learning_rate(8), 2 / (256 * 8) ** 0.5)
+            self.assertAlmostEqual(optim.learning_rate(16), 2 / (256 * 16) ** 0.5)
 
     def test_bf16_scaler_checkpoint_and_fp32_export(self):
         import torch
+
         if torch.backends.mps.is_available():
             self.skipTest("Eole dispatches CPU autocast to the visible MPS device")
-        result = self.train("--config", HOME / "examples/benchmark.toml",
-                            "--mixed-precision", "bf16", "--max-steps", "100")
+        result = self.train(
+            "--config",
+            HOME / "examples/benchmark.toml",
+            "--mixed-precision",
+            "bf16",
+            "--max-steps",
+            "100",
+        )
         self.assertEqual(result["precision"], "float32")
         saved = self.run_dir / "checkpoints"
-        state = torch.load(saved / "step_60/state.pt", map_location="cpu", weights_only=True)
+        state = torch.load(
+            saved / "step_60/state.pt", map_location="cpu", weights_only=True
+        )
         self.assertGreater(state["scaler"]["scale"], 0)
         self.assertTrue(read(saved / "step_60/config.json")["training"]["use_amp"])
         self.assertFalse(read(saved / "average/config.json")["training"]["use_amp"])
         self.run_dir = self.root / "continued"
         resumed = self.train("--resume", saved / "step_60")
         self.assertEqual(resumed["selected_steps"], result["selected_steps"])
-        self.assertEqual((self.run_dir / "checkpoints/step_100" / WEIGHTS).read_bytes(),
-                         (saved / "step_100" / WEIGHTS).read_bytes())
+        self.assertEqual(
+            (self.run_dir / "checkpoints/step_100" / WEIGHTS).read_bytes(),
+            (saved / "step_100" / WEIGHTS).read_bytes(),
+        )
         self.assertTrue(Path(resumed["package"]).is_file())
 
     def test_latest_without_validation_extends_and_rotates_then_reexports(self):
@@ -562,7 +709,9 @@ validation_interval = 30
 keep_checkpoints = 2
 average_checkpoints = 2
 """)
-        result = self.train(HOME / "examples/tiny.en", HOME / "examples/tiny.de", "--config", config)
+        result = self.train(
+            HOME / "examples/tiny.en", HOME / "examples/tiny.de", "--config", config
+        )
         original = self.run_dir
         self.assertEqual(result["averaged_steps"], [90, 60])
         self.assertNotIn("best_validation_perplexity", result)
@@ -573,7 +722,9 @@ average_checkpoints = 2
         self.assertTrue((original / "checkpoints/step_60/optimizer.pt").exists())
         self.assertFalse((self.run_dir / "checkpoints/step_60").exists())
 
-        config.write_text('[training]\naverage_checkpoints = 1\n[export]\nprecision = "int8"\n')
+        config.write_text(
+            '[training]\naverage_checkpoints = 1\n[export]\nprecision = "int8"\n'
+        )
         self.run_dir = self.root / "reexport"
         single = self.train("--resume", original, "--config", config, device="cuda")
         self.assertEqual((single["steps"], single["selected_step"]), (90, 90))
@@ -586,13 +737,22 @@ average_checkpoints = 2
     def test_average_checks_vocab_shapes_and_nonfloating_buffers(self):
         import torch
         from safetensors.torch import load_file, save_file
+
         a, b = self.root / "a", self.root / "b"
         for folder in (a, b):
             folder.mkdir()
             (folder / "vocab.json").write_text("{}")
         output = self.root / WEIGHTS
+
         def write(folder, values, n=1):
-            save_file({"weight": torch.tensor(values, dtype=torch.float16), "n": torch.tensor(n)}, folder / WEIGHTS)
+            save_file(
+                {
+                    "weight": torch.tensor(values, dtype=torch.float16),
+                    "n": torch.tensor(n),
+                },
+                folder / WEIGHTS,
+            )
+
         write(a, [50000, 2])
         write(b, [50000, 4])
         average([a, b], output)

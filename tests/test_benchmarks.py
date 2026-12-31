@@ -1,4 +1,5 @@
 """Plan, data isolation, sampling and checkpoint policy without the training extra."""
+
 import io
 import json
 import math
@@ -53,8 +54,12 @@ class BenchmarkTests(unittest.TestCase):
 
     def call(self, *args, status=0):
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err), patch("pairtrain.cli.system_info", return_value=MACHINE), \
-                patch("pairtrain.cli.inventory", return_value=MACHINE):
+        with (
+            redirect_stdout(out),
+            redirect_stderr(err),
+            patch("pairtrain.cli.system_info", return_value=MACHINE),
+            patch("pairtrain.cli.inventory", return_value=MACHINE),
+        ):
             actual = main([*map(str, args), "--threads", "1"])
         self.assertEqual(actual, status, err.getvalue())
         return err.getvalue() if actual == 2 else json.loads(out.getvalue())
@@ -103,8 +108,10 @@ precision = "int8"
             self.assertEqual(plan["sentencepiece"]["sample_pairs"], 200)
             self.assertEqual(plan["sentencepiece"]["alpha"], 0.3)
             self.assertEqual(plan["training"]["learning_rate"], 1.0)
-            self.assertEqual(plan["memory"]["VRAM"]["components_bytes"]["autocast weight cache"],
-                             plan["parameters"] * 2)
+            self.assertEqual(
+                plan["memory"]["VRAM"]["components_bytes"]["autocast weight cache"],
+                plan["parameters"] * 2,
+            )
             plan.update(pieces=42, counts={"train": 16})
             backend = eole_config(plan, self.root, "cuda")["training"]
             self.assertEqual(backend["compute_dtype"], dtype)
@@ -119,31 +126,64 @@ precision = "int8"
                 with self.assertRaisesRegex(ValueError, "cuda"):
                     check_memory(plan, MACHINE, "cpu")
             else:
-                self.assertEqual(eole_config(plan, self.root, "cpu")["training"]["compute_dtype"], "bf16")
+                self.assertEqual(
+                    eole_config(plan, self.root, "cpu")["training"]["compute_dtype"],
+                    "bf16",
+                )
                 check_memory(plan, MACHINE, "cpu")
-        self.assertEqual(resolve("custom", 5, {"training": {"schedule": "noam"}})
-                         ["training"]["warmup_steps"], 4000)
+        self.assertEqual(
+            resolve("custom", 5, {"training": {"schedule": "noam"}})["training"][
+                "warmup_steps"
+            ],
+            4000,
+        )
 
     def test_invalid_training_and_validation_settings(self):
         for section, cases in {
-            "training": ['schedule = "cosine"', 'schedule = "noam"\nwarmup_steps = 0',
-                         "warmup_steps = 200", "mixed_precision = 1", 'mixed_precision = "int8"',
-                         "keep_checkpoints = false", "average_checkpoints = 0", "keep_checkpoints = -1",
-                         'checkpoint_selection = "bogus"'],
-            "sentencepiece": ["split_digits = 0", 'split_digits = "yes"', "sample_pairs = true",
-                              "sample_bytes = 0", "sample_pairs = -10", "alpha = nan", "alpha = 0",
-                              "nbest_size = 0\nalpha = 0.5", "nbest_size = 1", "nbest_size = 513",
-                              "nbest_size = -5", "nbest_size = true", "alpha = inf"],
-            "validation": ['source = "tiny.en"', 'pairs = "extra.tsv"\nweight = 2',
-                           'pairs = "extra.tsv"\nzip = "valid.zip"', 'pairs = "https://example.org/dev"'],
+            "training": [
+                'schedule = "cosine"',
+                'schedule = "noam"\nwarmup_steps = 0',
+                "warmup_steps = 200",
+                "mixed_precision = 1",
+                'mixed_precision = "int8"',
+                "keep_checkpoints = false",
+                "average_checkpoints = 0",
+                "keep_checkpoints = -1",
+                'checkpoint_selection = "bogus"',
+            ],
+            "sentencepiece": [
+                "split_digits = 0",
+                'split_digits = "yes"',
+                "sample_pairs = true",
+                "sample_bytes = 0",
+                "sample_pairs = -10",
+                "alpha = nan",
+                "alpha = 0",
+                "nbest_size = 0\nalpha = 0.5",
+                "nbest_size = 1",
+                "nbest_size = 513",
+                "nbest_size = -5",
+                "nbest_size = true",
+                "alpha = inf",
+            ],
+            "validation": [
+                'source = "tiny.en"',
+                'pairs = "extra.tsv"\nweight = 2',
+                'pairs = "extra.tsv"\nzip = "valid.zip"',
+                'pairs = "https://example.org/dev"',
+            ],
         }.items():
             for case in cases:
                 with self.subTest(section=section, case=case):
                     self.config.write_text(f"[{section}]\n{case}\n")
                     with self.assertRaises(ValueError):
                         overrides(self.config)
-        self.config.write_text("[training]\nkeep_checkpoints = 2\naverage_checkpoints = 3\n")
-        msg = self.call("train", *self.inputs, "--plan-only", "--config", self.config, status=2)
+        self.config.write_text(
+            "[training]\nkeep_checkpoints = 2\naverage_checkpoints = 3\n"
+        )
+        msg = self.call(
+            "train", *self.inputs, "--plan-only", "--config", self.config, status=2
+        )
         self.assertIn("average_checkpoints", msg)
 
     def test_external_validation_is_separate_and_uncapped(self):
@@ -177,14 +217,33 @@ zip = "valid.zip"
         self.assertEqual(plan["training"]["early_stopping"], 5)
         self.assertIn("validation bucket", plan["memory"]["RAM"]["components_bytes"])
         self.assertEqual(self.call("check", *args, status=1)["report"], report)
-        self.assertIn("TOML", self.call("train", *args, "--plan-only",
-                                        "--validation-pairs", self.root / "extra.tsv", status=2))
+        self.assertIn(
+            "TOML",
+            self.call(
+                "train",
+                *args,
+                "--plan-only",
+                "--validation-pairs",
+                self.root / "extra.tsv",
+                status=2,
+            ),
+        )
 
     def test_external_alignment_and_empty_after_clean(self):
         left, right = self.root / "valid.en", self.root / "valid.de"
         left.write_text("hi\nthere\n")
         right.write_text("hallo\n")
-        args = ["train", *self.inputs, "--validation", left, right, "--clean", "--max-rows", "1", "--plan-only"]
+        args = [
+            "train",
+            *self.inputs,
+            "--validation",
+            left,
+            right,
+            "--clean",
+            "--max-rows",
+            "1",
+            "--plan-only",
+        ]
         self.assertIn("Unmatched row 2", self.call(*args, status=2))
         left.write_text("\n")
         self.assertIn("No usable external validation", self.call(*args, status=2))
@@ -238,8 +297,16 @@ zip = "valid.zip"
         self.checkpoint(2, 3.0)
         self.assertEqual(candidates(self.root, training)[0][0], 1)
         (best / WEIGHTS).write_bytes(b"")
-        for step, change in enumerate([{"sizes": None}, {"sizes": {}}, {"validation_perplexity": "bad"},
-                                       {"stopped_early": 1}, {"fingerprint": None}], 3):
+        for step, change in enumerate(
+            [
+                {"sizes": None},
+                {"sizes": {}},
+                {"validation_perplexity": "bad"},
+                {"stopped_early": 1},
+                {"fingerprint": None},
+            ],
+            3,
+        ):
             progress = self.checkpoint(step, 1.0) / "progress.json"
             save(progress, {**read(progress), **change})
         with redirect_stderr(io.StringIO()):
@@ -258,9 +325,13 @@ zip = "valid.zip"
         (self.root / ".checkpoint-temp").mkdir()
         with redirect_stderr(io.StringIO()):
             self.assertEqual(list(steps(self.root)), [2, 10, 11])
-            self.assertEqual([s for s, _, _ in candidates(self.root, training)], [10, 11])
+            self.assertEqual(
+                [s for s, _, _ in candidates(self.root, training)], [10, 11]
+            )
             training["checkpoint_selection"] = "last"
-            self.assertEqual([s for s, _, _ in candidates(self.root, training)], [11, 10])
+            self.assertEqual(
+                [s for s, _, _ in candidates(self.root, training)], [11, 10]
+            )
             for step in (2, 10, 11):
                 progress = self.root / f"step_{step}/progress.json"
                 save(progress, {**read(progress), "validation_perplexity": None})
@@ -269,8 +340,14 @@ zip = "valid.zip"
         self.assertEqual(result["selected_step"], 11)
         self.assertNotIn("best_validation_perplexity", result)
         self.assertFalse((folder / "optimizer.pt").exists())
-        self.assertFalse(json.loads((folder / "config.json").read_text())["training"]["use_amp"])
-        self.assertTrue(json.loads((self.root / "step_11/config.json").read_text())["training"]["use_amp"])
+        self.assertFalse(
+            json.loads((folder / "config.json").read_text())["training"]["use_amp"]
+        )
+        self.assertTrue(
+            json.loads((self.root / "step_11/config.json").read_text())["training"][
+                "use_amp"
+            ]
+        )
 
 
 class SamplingTests(unittest.TestCase):
@@ -296,4 +373,6 @@ class SamplingTests(unittest.TestCase):
             paths = [sampler.encode("ab") for _ in range(2000)]
             self.assertEqual(paths, [repeat.encode("ab") for _ in range(2000)])
             self.assertAlmostEqual(paths.count([3]) / len(paths), 0.8, delta=0.03)
-        self.assertEqual(UnigramSampler(self.Vocab(), 17, -1, 1).encode("aΩΩb"), [1, 0, 2])
+        self.assertEqual(
+            UnigramSampler(self.Vocab(), 17, -1, 1).encode("aΩΩb"), [1, 0, 2]
+        )

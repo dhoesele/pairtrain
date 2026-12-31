@@ -1,4 +1,5 @@
 """Retain resumable Eole steps and build a separate inference checkpoint."""
+
 import hashlib
 import json
 import math
@@ -16,11 +17,19 @@ STEP = re.compile(r"step_([1-9][0-9]*)")
 INFERENCE = ("config.json", "vocab.json", WEIGHTS)
 PAYLOAD = (*INFERENCE, "optimizer.pt", "state.pt")
 RESUMABLE = (*PAYLOAD, "progress.json")
-MUTABLE = {"max_steps", "keep_checkpoints", "average_checkpoints", "checkpoint_selection"}
+MUTABLE = {
+    "max_steps",
+    "keep_checkpoints",
+    "average_checkpoints",
+    "checkpoint_selection",
+}
 
 
 def save(path, obj):
-    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(obj, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def read(path):
@@ -51,7 +60,15 @@ def prepared_files(plan):
 
 def fingerprint(root, plan):
     """Bind the optimizer and vocabulary to the exact prepared splits and training options."""
-    keys = ("direction", "model", "sentencepiece", "sources", "pairs", "pieces", "counts")
+    keys = (
+        "direction",
+        "model",
+        "sentencepiece",
+        "sources",
+        "pairs",
+        "pieces",
+        "counts",
+    )
     spec = {key: plan[key] for key in keys}
     spec["training"] = {k: v for k, v in plan["training"].items() if k not in MUTABLE}
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode())
@@ -65,9 +82,15 @@ def _progress(folder, step=None):
     """A full step needs optimizer and restart state. A pinned best only needs inference files."""
     try:
         info = read(folder / "progress.json")
-        if (not isinstance(info, dict) or type(info.get("step")) is not int or info["step"] < 1
-                or (step is not None and info["step"] != step) or not isinstance(info.get("sizes"), dict)
-                or not isinstance(info.get("stopped_early"), bool) or not isinstance(info.get("fingerprint"), str)):
+        if (
+            not isinstance(info, dict)
+            or type(info.get("step")) is not int
+            or info["step"] < 1
+            or (step is not None and info["step"] != step)
+            or not isinstance(info.get("sizes"), dict)
+            or not isinstance(info.get("stopped_early"), bool)
+            or not isinstance(info.get("fingerprint"), str)
+        ):
             raise ValueError("Invalid progress record.")
         score = info["validation_perplexity"]
         if (score is not None or step is None) and (
@@ -111,12 +134,17 @@ def recovery(path, config):
     else:
         root = path.parent if path.name == "checkpoints" else path
     if not (root / "plan.json").is_file() or not (root / "checkpoints").is_dir():
-        raise ValueError(f"Expected a Pairtrain run or checkpoints/step_N with --resume: {path}")
+        raise ValueError(
+            f"Expected a Pairtrain run or checkpoints/step_N with --resume: {path}"
+        )
     plan = read(root / "plan.json")
     if not plan.get("fingerprint") or not plan.get("admitted"):
         raise ValueError(f"Run lacks a prepared recovery plan: {root}")
     src, tgt = plan["direction"]
-    if not all(isinstance(code, str) and LANG.fullmatch(code) for code in (src, tgt)) or src.lower() == tgt.lower():
+    if (
+        not all(isinstance(code, str) and LANG.fullmatch(code) for code in (src, tgt))
+        or src.lower() == tgt.lower()
+    ):
         raise ValueError("Invalid language direction in saved plan.")
     training = plan["training"]
     for section, fields in config.items():
@@ -125,23 +153,34 @@ def recovery(path, config):
         elif section == "training" and fields.keys() <= MUTABLE:
             training.update(fields)
         else:
-            raise ValueError("Resume accepts only max_steps, keep_checkpoints, average_checkpoints, "
-                             "checkpoint_selection and export precision overrides.")
+            raise ValueError(
+                "Resume accepts only max_steps, keep_checkpoints, average_checkpoints, "
+                "checkpoint_selection and export precision overrides."
+            )
     if training["average_checkpoints"] > training["keep_checkpoints"]:
-        raise ValueError("training.average_checkpoints cannot exceed training.keep_checkpoints.")
+        raise ValueError(
+            "training.average_checkpoints cannot exceed training.keep_checkpoints."
+        )
     available = steps(root / "checkpoints", through=requested)
     if not available or (requested and requested not in available):
         raise ValueError(f"No complete resumable checkpoint at {path}.")
     step = max(available)
     if training["max_steps"] < step:
         raise ValueError(f"max_steps must be at least the completed step {step}.")
-    retained = list(available.values())[-training["keep_checkpoints"]:]
-    if any(read(p / "progress.json")["fingerprint"] != plan["fingerprint"] for p in retained):
+    retained = list(available.values())[-training["keep_checkpoints"] :]
+    if any(
+        read(p / "progress.json")["fingerprint"] != plan["fingerprint"]
+        for p in retained
+    ):
         raise ValueError("Checkpoint does not match the saved plan.")
     if fingerprint(root, plan) != plan["fingerprint"]:
-        raise ValueError("Saved settings, tokenizer or prepared data changed since checkpointing.")
+        raise ValueError(
+            "Saved settings, tokenizer or prepared data changed since checkpointing."
+        )
     stopped = read(available[step] / "progress.json")["stopped_early"]
-    finished = training["max_steps"] == step or (stopped and "max_steps" not in config.get("training", {}))
+    finished = training["max_steps"] == step or (
+        stopped and "max_steps" not in config.get("training", {})
+    )
     plan["resume"] = {
         "checkpoint": str(available[step]),
         "step": step,
@@ -164,7 +203,11 @@ def stage_recovery(root, source, plan, retained):
     best = source / "checkpoints" / "best"
     if best.is_dir():
         info = _progress(best)
-        if info and info["step"] <= plan["resume"]["step"] and info["fingerprint"] == plan["fingerprint"]:
+        if (
+            info
+            and info["step"] <= plan["resume"]["step"]
+            and info["fingerprint"] == plan["fingerprint"]
+        ):
             preserve(best, directory / "best")
 
 
@@ -229,7 +272,7 @@ def candidates(directory, training):
         raise ValueError("Training did not produce any complete checkpoints.")
     if training["checkpoint_selection"] == "best" and scored:
         ranked = sorted(scored, key=lambda item: item[1])
-    return ranked[:training["average_checkpoints"]]
+    return ranked[: training["average_checkpoints"]]
 
 
 def average(paths, output):
@@ -250,16 +293,23 @@ def average(paths, output):
             for name in names:
                 tensor = source.get_tensor(name)
                 if not index:
-                    dtype = torch.float32 if tensor.is_floating_point() else tensor.dtype
+                    dtype = (
+                        torch.float32 if tensor.is_floating_point() else tensor.dtype
+                    )
                     sums[name] = tensor.to(dtype=dtype, copy=True)
                     continue
                 total = sums[name]
-                if total.shape != tensor.shape or total.is_floating_point() != tensor.is_floating_point():
+                if (
+                    total.shape != tensor.shape
+                    or total.is_floating_point() != tensor.is_floating_point()
+                ):
                     raise ValueError(f"Incompatible tensor {name} in {path}.")
                 if tensor.is_floating_point():
                     total.add_(tensor)
                 elif not torch.equal(total, tensor):
-                    raise ValueError(f"Incompatible non-floating tensor {name} in {path}.")
+                    raise ValueError(
+                        f"Incompatible non-floating tensor {name} in {path}."
+                    )
     for total in sums.values():
         if total.is_floating_point():
             total.div_(len(paths))

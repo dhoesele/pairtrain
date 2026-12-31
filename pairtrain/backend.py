@@ -1,4 +1,5 @@
 """Single-device Eole training with restart state saved alongside each optimizer."""
+
 import math
 import random
 from pathlib import Path
@@ -21,8 +22,17 @@ class CheckpointSaver(TrainingModelSaver):
     def __init__(self, context, trainer, device_id, plan, dataset):
         config = context.config
         running = config.training
-        super().__init__(running.model_path, trainer.model, config, context.vocabs, trainer.optim,
-                         running.keep_checkpoint, running.save_format, device_id, context.transforms)
+        super().__init__(
+            running.model_path,
+            trainer.model,
+            config,
+            context.vocabs,
+            trainer.optim,
+            running.keep_checkpoint,
+            running.save_format,
+            device_id,
+            context.transforms,
+        )
         self.fingerprint = plan["fingerprint"]
         self.dataset = dataset
         self.stopper = trainer.earlystopper
@@ -115,26 +125,49 @@ def train(config, plan):
     context, trainer = prepare_trainer(config, device_id)
     try:
         running = context.config.training
-        train_iter = build_dynamic_dataset_iter(context.config, context.transforms, context.vocabs,
-                                                device_id=device_id)
-        saver = trainer.model_saver = CheckpointSaver(context, trainer, device_id, plan, train_iter)
-        valid_iter = build_dynamic_dataset_iter(context.config, context.transforms, context.vocabs,
-                                                task=CorpusTask.VALID, device_id=device_id)
+        train_iter = build_dynamic_dataset_iter(
+            context.config, context.transforms, context.vocabs, device_id=device_id
+        )
+        saver = trainer.model_saver = CheckpointSaver(
+            context, trainer, device_id, plan, train_iter
+        )
+        valid_iter = build_dynamic_dataset_iter(
+            context.config,
+            context.transforms,
+            context.vocabs,
+            task=CorpusTask.VALID,
+            device_id=device_id,
+        )
         cursor = None
         if running.train_from:
             completed = plan["resume"]["step"]
             optim = context.metadata["optim"]
-            if (trainer.optim.training_step != completed + 1 or optim.get("decay_step") != completed + 1
-                    or "optimizer" not in optim):
-                raise ValueError(f"Optimizer state does not match checkpoint step {completed}.")
+            if (
+                trainer.optim.training_step != completed + 1
+                or optim.get("decay_step") != completed + 1
+                or "optimizer" not in optim
+            ):
+                raise ValueError(
+                    f"Optimizer state does not match checkpoint step {completed}."
+                )
             cursor = saver.restore(Path(running.train_from))
         batches = training_batches(train_iter, cursor)
         validation = running.valid_steps
         if valid_iter is not None and running.train_steps % validation:
             # Eole saves the final update even between scheduled checks.
-            validation = {*range(validation, running.train_steps, validation), running.train_steps}
+            validation = {
+                *range(validation, running.train_steps, validation),
+                running.train_steps,
+            }
     except BaseException:
         trainer.report_manager.close()
         raise
-    return _run_training(context.config, trainer, batches, valid_iter, validation,
-                         running.save_checkpoint_steps, on_progress=saver.progress)
+    return _run_training(
+        context.config,
+        trainer,
+        batches,
+        valid_iter,
+        validation,
+        running.save_checkpoint_steps,
+        on_progress=saver.progress,
+    )

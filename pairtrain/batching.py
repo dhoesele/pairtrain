@@ -1,4 +1,5 @@
 """Restart Eole's single-worker, pre-tokenized training iterator within a bucket."""
+
 from itertools import cycle, islice
 
 from eole.inputters.dynamic_iterator import AdaptiveWeightedMixer
@@ -15,7 +16,11 @@ class SeekableCorpus(ParallelCorpus):
         self.streams = None
 
     def position(self):
-        return self.start if self.streams is None else tuple(f.tell() for f in self.streams)
+        return (
+            self.start
+            if self.streams is None
+            else tuple(f.tell() for f in self.streams)
+        )
 
     def load(self, offset=0, stride=1):
         if offset or stride != 1:
@@ -46,7 +51,9 @@ class TrainingMixer(AdaptiveWeightedMixer):
         self.cyclic = not dataset.adjust_corpus_weights
         self.next_source = state["next_source"] if state else 0
         self.bucket_size = dataset.bucket_size
-        self.shuffler = dataset.random_shuffler = RandomShuffler(state["shuffle"] if state else None)
+        self.shuffler = dataset.random_shuffler = RandomShuffler(
+            state["shuffle"] if state else None
+        )
         self.cursor = None
 
     def _sampling_order(self):
@@ -65,7 +72,9 @@ class TrainingMixer(AdaptiveWeightedMixer):
             }
             if self.cyclic:
                 # The basic unweighted mixer visits each source once per cycle.
-                self.next_source = (self.next_source + self.bucket_size) % len(self.weights)
+                self.next_source = (self.next_source + self.bucket_size) % len(
+                    self.weights
+                )
                 yield from islice(order, self.bucket_size)
                 continue
             # Match Eole's smooth weighted round robin, carrying fractional

@@ -1,4 +1,5 @@
 """Reproducible subword sampling for Pairtrain's shared unigram vocabulary."""
+
 import math
 import random
 
@@ -11,7 +12,9 @@ class UnigramSampler:
         self.random = random.Random(seed)
         self.nbest_size = nbest_size
         self.unknown = tokenizer.unk_id()
-        self.scores = [alpha * tokenizer.get_score(i) for i in range(tokenizer.get_piece_size())]
+        self.scores = [
+            alpha * tokenizer.get_score(i) for i in range(tokenizer.get_piece_size())
+        ]
         self.suffixes = {}
         if nbest_size == -1:
             # Traverse possible last pieces without scanning the entire vocabulary.
@@ -27,7 +30,7 @@ class UnigramSampler:
             return candidates[0], scores[0]
         peak = max(scores)
         weights = [math.exp(score - peak) for score in scores]
-        item, = self.random.choices(candidates, weights)
+        (item,) = self.random.choices(candidates, weights)
         return item, peak + math.log(sum(weights))
 
     def encode(self, text):

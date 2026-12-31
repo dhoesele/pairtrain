@@ -1,4 +1,5 @@
 """Local hardware inventory. No training packages are required on Linux."""
+
 import os
 import re
 import subprocess
@@ -19,7 +20,9 @@ def _number(path):
 
 def _cpu():
     logical = os.cpu_count()
-    available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else logical
+    available = (
+        len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else logical
+    )
     topology = Path("/sys/devices/system/cpu")
     cores = {_read(p) for p in topology.glob("cpu[0-9]*/topology/thread_siblings_list")}
     cores.discard("")
@@ -45,7 +48,11 @@ def _limits(root, membership):
         if not controllers:
             base, maximum, usage = root, "memory.max", "memory.current"
         elif "memory" in controllers.split(","):
-            base, maximum, usage = root / "memory", "memory.limit_in_bytes", "memory.usage_in_bytes"
+            base, maximum, usage = (
+                root / "memory",
+                "memory.limit_in_bytes",
+                "memory.usage_in_bytes",
+            )
         else:
             continue
         path = base / relative.lstrip("/")
@@ -56,7 +63,9 @@ def _limits(root, membership):
             if limit is not None:
                 used = _number(path / usage)
                 if used is None:
-                    raise ValueError("Cannot determine available RAM under the system memory limit.")
+                    raise ValueError(
+                        "Cannot determine available RAM under the system memory limit."
+                    )
                 yield limit, max(0, limit - used)
             if path == base:
                 break
@@ -75,11 +84,15 @@ def ram():
         try:
             import psutil
         except ImportError as error:
-            raise ValueError("Cannot check available RAM. Install psutil on systems without /proc/meminfo.") from error
+            raise ValueError(
+                "Cannot check available RAM. Install psutil on systems without /proc/meminfo."
+            ) from error
         memory = psutil.virtual_memory()
         total, available = memory.total, memory.available
     limit, usable = total, available
-    for maximum, remaining in _limits(Path("/sys/fs/cgroup"), _read(Path("/proc/self/cgroup"))):
+    for maximum, remaining in _limits(
+        Path("/sys/fs/cgroup"), _read(Path("/proc/self/cgroup"))
+    ):
         limit = min(limit, maximum)
         usable = min(usable, remaining)
     return {
@@ -92,7 +105,9 @@ def ram():
 
 def _command(*args):
     try:
-        return subprocess.check_output(args, stderr=subprocess.DEVNULL, text=True, timeout=3).strip()
+        return subprocess.check_output(
+            args, stderr=subprocess.DEVNULL, text=True, timeout=3
+        ).strip()
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return ""
 
@@ -101,8 +116,11 @@ def _other_gpus(cuda_vendor):
     # A display GPU can exist even with a CPU-only PyTorch installation.
     found_nvidia = cuda_vendor == "nvidia"
     if cuda_vendor != "nvidia":
-        rows = _command("nvidia-smi", "--query-gpu=name,memory.total,memory.free",
-                        "--format=csv,noheader,nounits")
+        rows = _command(
+            "nvidia-smi",
+            "--query-gpu=name,memory.total,memory.free",
+            "--format=csv,noheader,nounits",
+        )
         for line in rows.splitlines():
             fields = line.rsplit(", ", 2)
             if len(fields) == 3 and all(s.isdigit() for s in fields[1:]):
@@ -118,12 +136,16 @@ def _other_gpus(cuda_vendor):
             continue
         device = card / "device"
         vendor = _read(device / "vendor")
-        if (vendor == "0x10de" and found_nvidia) or (vendor == "0x1002" and cuda_vendor == "amd"):
+        if (vendor == "0x10de" and found_nvidia) or (
+            vendor == "0x1002" and cuda_vendor == "amd"
+        ):
             continue
         total = _number(device / "mem_info_vram_total")
         used = _number(device / "mem_info_vram_used")
         free = max(0, total - used) if total is not None and used is not None else None
-        name = _read(device / "product_name") or _command("lspci", "-s", device.resolve().name)
+        name = _read(device / "product_name") or _command(
+            "lspci", "-s", device.resolve().name
+        )
         yield {
             "name": name.partition(": ")[2] or name or card.name,
             "total_bytes": total,
@@ -173,10 +195,14 @@ def inventory():
 def training_gpu(system):
     gpu = next((g for g in system["gpus"] if g["cuda_index"] == 0), None)
     if gpu is None:
-        raise ValueError("CUDA unavailable. Use --device cpu or GPU-enabled PyTorch. "
-                         "Run pairtrain system to inspect detected devices.")
+        raise ValueError(
+            "CUDA unavailable. Use --device cpu or GPU-enabled PyTorch. "
+            "Run pairtrain system to inspect detected devices."
+        )
     if gpu["free_bytes"] is None:
-        raise ValueError(f"Cannot check free VRAM on {gpu['name']}. {gpu.get('error', '')}")
+        raise ValueError(
+            f"Cannot check free VRAM on {gpu['name']}. {gpu.get('error', '')}"
+        )
     return gpu
 
 
@@ -195,8 +221,10 @@ def describe(system):
     for gpu in system["gpus"]:
         index = gpu["cuda_index"]
         label = f"cuda:{index}" if index is not None else "outside PyTorch"
-        lines.append(f"GPU  {gpu['name']} ({label}), VRAM {gib(gpu['free_bytes'])} free "
-                     f"of {gib(gpu['total_bytes'])}")
+        lines.append(
+            f"GPU  {gpu['name']} ({label}), VRAM {gib(gpu['free_bytes'])} free "
+            f"of {gib(gpu['total_bytes'])}"
+        )
     if not system["gpus"]:
         lines.append("GPU  none detected")
     return "\n".join(lines)

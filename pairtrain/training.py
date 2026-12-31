@@ -1,4 +1,5 @@
 """Eole adapter. Training dependencies are optional for the data tools."""
+
 import logging
 import os
 import sys
@@ -50,7 +51,11 @@ def eole_config(plan, root, device):
 
     # Eole restarts each training iterator independently. Empty iterators cannot be sampled.
     if "sources" in plan:
-        data = {s["name"]: dataset(s["name"], s["weight"]) for s in plan["sources"] if s["pairs"]}
+        data = {
+            s["name"]: dataset(s["name"], s["weight"])
+            for s in plan["sources"]
+            if s["pairs"]
+        }
     else:
         data = {"train": dataset("train", 1)}
     weighted = any(source["weight"] != 1 for source in data.values())
@@ -148,8 +153,10 @@ def trial(plan, root, device):
             }
             batch = [(example, i) for i in range(rows)]
             # Bound the trial because Eole can skip an OOM update without advancing the step.
-            batches = ((tensorify(context.vocabs, batch, device), 0)
-                       for _ in range(2 * plan["training"]["accumulation"]))
+            batches = (
+                (tensorify(context.vocabs, batch, device), 0)
+                for _ in range(2 * plan["training"]["accumulation"])
+            )
             start = trainer.optim.training_step
             trainer.train(batches, train_steps=2, save_checkpoint_steps=0)
             if trainer.optim.training_step != start + 2:
@@ -166,11 +173,22 @@ def training_log():
 
     def show(record):
         if record.levelno < logging.WARNING:
-            return record.getMessage().startswith(("Step ", "Validation ", "Saving checkpoint",
-                                                   "Training finished", "Best model found"))
+            return record.getMessage().startswith(
+                (
+                    "Step ",
+                    "Validation ",
+                    "Saving checkpoint",
+                    "Training finished",
+                    "Best model found",
+                )
+            )
         if record.levelno == logging.WARNING:
-            if record.getMessage().startswith("OOM occurred - skipping gradient update"):
-                raise RuntimeError("CUDA out of memory. Eole skipped an optimizer update.")
+            if record.getMessage().startswith(
+                "OOM occurred - skipping gradient update"
+            ):
+                raise RuntimeError(
+                    "CUDA out of memory. Eole skipped an optimizer update."
+                )
             # Group by call site so row numbers in warnings cannot grow the cache.
             key = (record.pathname, record.lineno)
             counts[key] += 1
@@ -189,10 +207,23 @@ def training_log():
 
 
 def resume(args, config, filters):
-    if (args.files or args.pairs or args.src or args.tgt or args.mode or args.preset or args.clean
-            or args.validation or args.validation_pairs or filters != Filters() or args.max_rows):
-        raise ValueError("--resume reuses prepared inputs and settings. Omit files, filters, language, "
-                         "mode, preset and validation options.")
+    if (
+        args.files
+        or args.pairs
+        or args.src
+        or args.tgt
+        or args.mode
+        or args.preset
+        or args.clean
+        or args.validation
+        or args.validation_pairs
+        or filters != Filters()
+        or args.max_rows
+    ):
+        raise ValueError(
+            "--resume reuses prepared inputs and settings. Omit files, filters, language, "
+            "mode, preset and validation options."
+        )
     try:
         source, plan, retained = recovery(args.resume, config)
         args.device = args.device or plan["device"]
@@ -208,10 +239,21 @@ def resume(args, config, filters):
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"Invalid recovery data in {args.resume}: {error}") from error
     if args.plan_only:
-        check_memory(plan, inventory() if args.device == "cuda" else system_info(), args.device)
+        check_memory(
+            plan, inventory() if args.device == "cuda" else system_info(), args.device
+        )
         output.update(estimate_before_tokenization=False, plan=plan)
     else:
-        output.update(run((corpus,), filters, report, args, config, prepared=(source, plan, retained)))
+        output.update(
+            run(
+                (corpus,),
+                filters,
+                report,
+                args,
+                config,
+                prepared=(source, plan, retained),
+            )
+        )
     return output
 
 
@@ -222,34 +264,53 @@ def run(corpora, filters, report, args, config, *, prepared=None):
     os.environ.setdefault("EOLE_TORCH_COMPILE", "0")
     try:
         import torch
+
         if not export_only and args.device == "cuda" and not torch.cuda.is_available():
-            raise ValueError("CUDA unavailable. Use --device cpu or GPU-enabled PyTorch. "
-                             "Run pairtrain system to inspect detected devices.")
+            raise ValueError(
+                "CUDA unavailable. Use --device cpu or GPU-enabled PyTorch. "
+                "Run pairtrain system to inspect detected devices."
+            )
         with warnings.catch_warnings():
             if args.device == "cpu" or export_only:
-                warnings.filterwarnings("ignore", r"Could not import (eole\._ops|flash_attn)", RuntimeWarning)
+                warnings.filterwarnings(
+                    "ignore",
+                    r"Could not import (eole\._ops|flash_attn)",
+                    RuntimeWarning,
+                )
             import sentencepiece as spm
             from ctranslate2.converters.eole_ct2 import EoleConverter
             from eole.config.run import TrainConfig
 
             from .backend import train
     except ImportError as error:
-        raise RuntimeError(f"Training dependencies missing ({error}). See README for CPU setup.") from error
+        raise RuntimeError(
+            f"Training dependencies missing ({error}). See README for CPU setup."
+        ) from error
     options = prepared[1]["training"] if prepared else config.get("training", {})
     if not export_only and compute_dtype(options, args.device) == "bf16":
-        if args.device == "cuda" and not torch.cuda.is_bf16_supported(including_emulation=False):
-            raise ValueError("GPU 0 does not support native BF16. Choose fp16 or disable mixed precision.")
+        if args.device == "cuda" and not torch.cuda.is_bf16_supported(
+            including_emulation=False
+        ):
+            raise ValueError(
+                "GPU 0 does not support native BF16. Choose fp16 or disable mixed precision."
+            )
         # Eole chooses its autocast context from visible accelerators even for
         # a CPU model. Avoid reporting BF16 when CPU autocast would be skipped.
-        if args.device == "cpu" and (torch.cuda.is_available() or torch.backends.mps.is_available()):
-            raise ValueError("CPU BF16 requires a CPU-only runtime. Hide visible accelerators or use FP32.")
+        if args.device == "cpu" and (
+            torch.cuda.is_available() or torch.backends.mps.is_available()
+        ):
+            raise ValueError(
+                "CPU BF16 requires a CPU-only runtime. Hide visible accelerators or use FP32."
+            )
     corpus = corpora[0]
     if args.run:
         root = args.run.resolve()
         root.mkdir(parents=True, exist_ok=False)
     else:
         Path("runs").mkdir(exist_ok=True)
-        root = Path(tempfile.mkdtemp(prefix=f"{corpus.src}-{corpus.tgt}-", dir="runs")).resolve()
+        root = Path(
+            tempfile.mkdtemp(prefix=f"{corpus.src}-{corpus.tgt}-", dir="runs")
+        ).resolve()
     print(f"Run directory {root}", file=sys.stderr)
     system = system_info(torch)
     print(describe(system), file=sys.stderr)
@@ -260,7 +321,9 @@ def run(corpora, filters, report, args, config, *, prepared=None):
             print(f"Recovering {plan['resume']['checkpoint']}", file=sys.stderr)
             stage_recovery(root, source, plan, retained)
             save(root / "report.json", report)
-            tokenizer = spm.SentencePieceProcessor(model_file=str(root / "sentencepiece.model"))
+            tokenizer = spm.SentencePieceProcessor(
+                model_file=str(root / "sentencepiece.model")
+            )
             admit(plan, args, root, torch)
         else:
             estimate = resolve(args.mode, None, config, preset=args.preset)
@@ -271,7 +334,9 @@ def run(corpora, filters, report, args, config, *, prepared=None):
                 save(root / "plan.json", estimate)
                 raise
             print("Checking aligned input", file=sys.stderr)
-            plan, tokenizer = prepare_plan(corpora, filters, report, args, config, root, spm, torch)
+            plan, tokenizer = prepare_plan(
+                corpora, filters, report, args, config, root, spm, torch
+            )
         if export_only:
             progress = read(retained[-1] / "progress.json")
             step, stopped = progress["step"], progress["stopped_early"]
@@ -281,27 +346,46 @@ def run(corpora, filters, report, args, config, *, prepared=None):
                 settings["training"]["train_from"] = plan["resume"]["checkpoint"]
             save(root / "eole.json", settings)
             target = plan["training"]["max_steps"]
-            print(f"Training {plan['preset']} on {args.device} with {plan['pairs']:,} pairs "
-                  f"({plan['parameters']:,} parameters, {target:,} steps)", file=sys.stderr)
+            print(
+                f"Training {plan['preset']} on {args.device} with {plan['pairs']:,} pairs "
+                f"({plan['parameters']:,} parameters, {target:,} steps)",
+                file=sys.stderr,
+            )
             try:
                 outcome = train(TrainConfig(**settings), plan)
                 step, stopped = outcome.step, outcome.stopped_early
             except (RuntimeError, MemoryError) as error:
                 if args.device == "cuda" and is_cuda_oom(error, torch.cuda):
                     resource = "VRAM"
-                elif isinstance(error, MemoryError) or "can't allocate memory" in str(error).lower():
+                elif (
+                    isinstance(error, MemoryError)
+                    or "can't allocate memory" in str(error).lower()
+                ):
                     resource = "RAM"
                 else:
                     raise
-                raise RuntimeError(f"{resource} ran out after preflight. Training stopped to avoid "
-                                   f"skipping data. Check {root / 'checkpoints'} for completed checkpoints.\n"
-                                   f"{calculation(plan)}\n{error}") from error
+                raise RuntimeError(
+                    f"{resource} ran out after preflight. Training stopped to avoid "
+                    f"skipping data. Check {root / 'checkpoints'} for completed checkpoints.\n"
+                    f"{calculation(plan)}\n{error}"
+                ) from error
         checkpoint, selection = for_export(root / "checkpoints", plan)
-        print(f"Exporting checkpoint steps {selection['selected_steps']}", file=sys.stderr)
+        print(
+            f"Exporting checkpoint steps {selection['selected_steps']}", file=sys.stderr
+        )
         from .export import export
-        result = export(EoleConverter(str(checkpoint)), root, plan, tokenizer, corpus, args.threads)
-    result.update(seconds=round(time.monotonic() - start, 2), preset=plan["preset"],
-                  steps=step, stopped_early=stopped, **selection, plan=str(root / "plan.json"))
+
+        result = export(
+            EoleConverter(str(checkpoint)), root, plan, tokenizer, corpus, args.threads
+        )
+    result.update(
+        seconds=round(time.monotonic() - start, 2),
+        preset=plan["preset"],
+        steps=step,
+        stopped_early=stopped,
+        **selection,
+        plan=str(root / "plan.json"),
+    )
     if prepared:
         result["resume"] = plan["resume"]
     save(root / "result.json", result)
@@ -314,7 +398,10 @@ def prepare_plan(corpora, filters, report, args, config, root, spm, torch):
     finally:
         save(root / "report.json", report.summary())
     if report.reasons:
-        print(f"Dropped {report.rows - report.kept:,} pairs during validation.", file=sys.stderr)
+        print(
+            f"Dropped {report.rows - report.kept:,} pairs during validation.",
+            file=sys.stderr,
+        )
     if corpora:
         plan["direction"] = [corpora[0].src, corpora[0].tgt]
         plan["inputs"] = [str(p) for c in corpora for p in c.paths]
@@ -334,7 +421,10 @@ def admit(plan, args, root, torch):
             check_memory(plan, system_info(torch), args.device, peak)
         plan["admitted"] = True
         for resource, cost in plan["memory"].items():
-            print(f"{resource} check passed, {cost['required_bytes'] / 2**30:.2f} GiB required "
-                  f"of {cost['budget_bytes'] / 2**30:.2f} GiB budget", file=sys.stderr)
+            print(
+                f"{resource} check passed, {cost['required_bytes'] / 2**30:.2f} GiB required "
+                f"of {cost['budget_bytes'] / 2**30:.2f} GiB budget",
+                file=sys.stderr,
+            )
     finally:
         save(root / "plan.json", plan)

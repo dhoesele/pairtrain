@@ -1,4 +1,5 @@
 """Fit one tokenizer and materialize the exact text that the trainer reads."""
+
 import hashlib
 import random
 import sys
@@ -38,8 +39,11 @@ def _records(path, count, fixed_split=None):
             if i % 65536 == 0:
                 now = time.monotonic()
                 if now - last >= 30:
-                    print(f"Read {i:,} of {count:,} aligned pairs ({i / (now - start):,.0f} rows/s)",
-                          file=sys.stderr, flush=True)
+                    print(
+                        f"Read {i:,} of {count:,} aligned pairs ({i / (now - start):,.0f} rows/s)",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     last = now
 
 
@@ -77,7 +81,12 @@ def _sample(records, seed, sample_pairs=None, sample_bytes=None):
 
 
 def fit_tokenizer(spm, records, directory, settings, threads, sentencepiece):
-    sample = _sample(records, settings["seed"], sentencepiece["sample_pairs"], sentencepiece["sample_bytes"])
+    sample = _sample(
+        records,
+        settings["seed"],
+        sentencepiece["sample_pairs"],
+        sentencepiece["sample_bytes"],
+    )
     path = directory / "sentencepiece.model"
     # Compatibility characters can expand to several different letters.
     normalizer = spm.SentencePieceNormalizer(rule_name="nmt_nfkc")
@@ -88,11 +97,16 @@ def fit_tokenizer(spm, records, directory, settings, threads, sentencepiece):
     with path.open("wb") as stream:
         spm.SentencePieceTrainer.train(
             sentence_iterator=(text for pair in sample for text in pair),
-            model_writer=stream, model_type="unigram", character_coverage=1.0,
+            model_writer=stream,
+            model_type="unigram",
+            character_coverage=1.0,
             vocab_size=max(settings["vocab_size"], len(characters) + 32),
-            hard_vocab_limit=False, max_sentence_length=MAX_BYTES,
+            hard_vocab_limit=False,
+            max_sentence_length=MAX_BYTES,
             split_digits=sentencepiece["split_digits"],
-            num_threads=threads, shuffle_input_sentence=False, minloglevel=2,
+            num_threads=threads,
+            shuffle_input_sentence=False,
+            minloglevel=2,
         )
     tokenizer = spm.SentencePieceProcessor(model_file=str(path))
     with (directory / "vocab.txt").open("w", encoding="utf-8") as out:
@@ -112,7 +126,9 @@ def _token_batches(records):
     size = 0
     for record in records:
         length = len(record[2]) + len(record[3])
-        if batch and (len(batch) == TOKEN_BATCH_PAIRS or size + length > TOKEN_BATCH_CHARS):
+        if batch and (
+            len(batch) == TOKEN_BATCH_PAIRS or size + length > TOKEN_BATCH_CHARS
+        ):
             yield batch
             batch, size = [], 0
         batch.append(record)
@@ -133,7 +149,11 @@ def _encoded(records, tokenizer, pool, sampling=None):
         for train, group in groupby(records, lambda record: record[0] == "train"):
             if train:
                 for record in group:
-                    yield record, _encode_one(sampling.encode, record[2]), _encode_one(sampling.encode, record[3])
+                    yield (
+                        record,
+                        _encode_one(sampling.encode, record[2]),
+                        _encode_one(sampling.encode, record[3]),
+                    )
             else:
                 yield from _encoded(group, tokenizer, pool)
         return
@@ -141,14 +161,18 @@ def _encoded(records, tokenizer, pool, sampling=None):
     for batch in _token_batches(records):
         texts = [text for _, _, a, b in batch for text in (a, b)]
         try:
-            ids = tokenizer.encode(texts, out_type=int, num_threads=threads, thread_pool=pool)
+            ids = tokenizer.encode(
+                texts, out_type=int, num_threads=threads, thread_pool=pool
+            )
         except (ValueError, RuntimeError):
             # Isolate a failing sentence without rejecting its entire batch.
             ids = [_encode_one(tokenizer.encode, text) for text in texts]
         yield from zip(batch, ids[::2], ids[1::2], strict=True)
 
 
-def tokenize(records, tokenizer, directory, report, max_length, pool=None, sampling=None):
+def tokenize(
+    records, tokenizer, directory, report, max_length, pool=None, sampling=None
+):
     stats = Counter()
     # Avoid calling into SentencePiece once per piece on very large corpora.
     pieces = [tokenizer.id_to_piece(i) for i in range(tokenizer.get_piece_size())]
@@ -159,16 +183,25 @@ def tokenize(records, tokenizer, directory, report, max_length, pool=None, sampl
         training = stack.enter_context(ExitStack())
         active = None
         writers = {
-            (split, side): stack.enter_context((directory / f"{split}.{side}").open("w", encoding="utf-8"))
-            for split in ("valid", "test") for side in ("src", "tgt")
+            (split, side): stack.enter_context(
+                (directory / f"{split}.{side}").open("w", encoding="utf-8")
+            )
+            for split in ("valid", "test")
+            for side in ("src", "tgt")
         }
         holdouts = {
-            split: stack.enter_context((directory / f"{split}.tsv").open("w", encoding="utf-8"))
+            split: stack.enter_context(
+                (directory / f"{split}.tsv").open("w", encoding="utf-8")
+            )
             for split in ("valid", "test")
         }
-        for (split, location, a, b), source, target in _encoded(records, tokenizer, pool, sampling):
+        for (split, location, a, b), source, target in _encoded(
+            records, tokenizer, pool, sampling
+        ):
             index, row = location if isinstance(location, tuple) else (0, location)
-            audit = report.validation if split == "valid" and report.validation else report
+            audit = (
+                report.validation if split == "valid" and report.validation else report
+            )
             origin = audit.sources[index] if audit.sources else None
             # Truncate any previous pass even if the refitted tokenizer rejects every row here.
             if split == "train" and active != index:
@@ -176,7 +209,9 @@ def tokenize(records, tokenizer, directory, report, max_length, pool=None, sampl
                 active = index
                 for side in ("src", "tgt"):
                     path = directory / f"{training_name(index)}.{side}"
-                    writers[split, side] = training.enter_context(path.open("w", encoding="utf-8"))
+                    writers[split, side] = training.enter_context(
+                        path.open("w", encoding="utf-8")
+                    )
             pair = []
             unknown_count = 0
             for side, ids in (("source", source), ("target", target)):
@@ -184,7 +219,11 @@ def tokenize(records, tokenizer, directory, report, max_length, pool=None, sampl
                     audit.reject(row, "tokenization", side, ids, source_index=index)
                     break
                 if not ids or len(ids) + 2 > max_length:
-                    detail = f"{len(ids)} pieces + 2 special tokens > {max_length}" if ids else "no pieces"
+                    detail = (
+                        f"{len(ids)} pieces + 2 special tokens > {max_length}"
+                        if ids
+                        else "no pieces"
+                    )
                     audit.reject(row, "token_length", side, detail, source_index=index)
                     break
                 if not controls.isdisjoint(ids):
@@ -217,39 +256,75 @@ def tokenize(records, tokenizer, directory, report, max_length, pool=None, sampl
 def prepare(corpora, filters, report, args, config, directory, spm):
     demo = args.mode == "demo"
     raw = directory / "aligned.tsv"
-    process_corpus(corpora, filters, report, aligned=raw, demo=demo,
-                   threads=args.threads, max_rows=args.max_rows)
+    process_corpus(
+        corpora,
+        filters,
+        report,
+        aligned=raw,
+        demo=demo,
+        threads=args.threads,
+        max_rows=args.max_rows,
+    )
     if report.reasons and not args.clean:
         raise ValueError("Input validation failed. Fix the rows or use --clean.")
     external = directory / "validation-aligned.tsv"
-    process_validation(args.validation, filters, report, threads=args.threads, aligned=external,
-                       clean=args.clean)
+    process_validation(
+        args.validation,
+        filters,
+        report,
+        threads=args.threads,
+        aligned=external,
+        clean=args.clean,
+    )
     count = report.kept
     fixed_split = "train" if demo or report.validation else None
     preset = args.preset or choose_preset(count)
     while True:
         draft = resolve(args.mode, count, config, preset=preset)
         settings, sp = draft["training"], draft["sentencepiece"]
-        print(f"Fitting shared tokenizer on training data ({settings['vocab_size']:,} piece target)",
-              file=sys.stderr)
-        tokenizer, sampled = fit_tokenizer(spm, _records(raw, count, fixed_split), directory,
-                                          settings, args.threads, sp)
+        print(
+            f"Fitting shared tokenizer on training data ({settings['vocab_size']:,} piece target)",
+            file=sys.stderr,
+        )
+        tokenizer, sampled = fit_tokenizer(
+            spm,
+            _records(raw, count, fixed_split),
+            directory,
+            settings,
+            args.threads,
+            sp,
+        )
         print("Checking token lengths and writing aligned pieces", file=sys.stderr)
         # A smaller preset may require another pass. Keep the text audit intact until the last pass.
         checked = deepcopy(report)
         records = _records(raw, count, fixed_split)
         if report.validation:
-            records = chain(records, _records(external, report.validation.kept, "valid"))
+            records = chain(
+                records, _records(external, report.validation.kept, "valid")
+            )
         sampling = None
         if sp["nbest_size"]:
-            sampling = UnigramSampler(tokenizer, settings["seed"], sp["nbest_size"], sp["alpha"])
-        stats = tokenize(records, tokenizer, directory, checked, settings["max_length"],
-                         pool=spm.ThreadPool(args.threads) if args.threads > 1 else None,
-                         sampling=sampling)
+            sampling = UnigramSampler(
+                tokenizer, settings["seed"], sp["nbest_size"], sp["alpha"]
+            )
+        stats = tokenize(
+            records,
+            tokenizer,
+            directory,
+            checked,
+            settings["max_length"],
+            pool=spm.ThreadPool(args.threads) if args.threads > 1 else None,
+            sampling=sampling,
+        )
         # A holdout or rejected sequences can move Auto below a tier boundary.
         # Refit with the smaller preset's vocabulary and count each rejection once.
-        if (demo or args.preset or not stats["train"] or stats["train"] >= PRESETS[preset].minimum
-                or (checked.reasons and not args.clean)):
+        if (
+            demo
+            or args.preset
+            or not stats["train"]
+            or stats["train"] >= PRESETS[preset].minimum
+            or (checked.reasons and not args.clean)
+        ):
             break
         preset = choose_preset(stats["train"])
     vars(report).update(vars(checked))
@@ -259,11 +334,19 @@ def prepare(corpora, filters, report, args, config, directory, spm):
         if not stats["valid"]:
             raise ValueError("No external validation pairs passed token checks.")
         if report.validation.reasons and not args.clean:
-            raise ValueError("External validation token checks failed. Fix the rows or use --clean.")
+            raise ValueError(
+                "External validation token checks failed. Fix the rows or use --clean."
+            )
     if report.reasons and not args.clean:
         raise ValueError("Token validation failed. Fix the rows or use --clean.")
-    plan = resolve(args.mode, stats["train"], config, tokens=stats["training_tokens"],
-                   preset=preset, valid=bool(stats["valid"]))
+    plan = resolve(
+        args.mode,
+        stats["train"],
+        config,
+        tokens=stats["training_tokens"],
+        preset=preset,
+        valid=bool(stats["valid"]),
+    )
     plan["counts"] = dict(stats)
     if report.validation:
         plan["validation"] = report.validation.summary()

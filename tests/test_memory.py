@@ -82,7 +82,11 @@ class HardwareTests(unittest.TestCase):
 
     def test_cli_reports_system(self):
         out, err = io.StringIO(), io.StringIO()
-        with patch("pairtrain.cli.inventory", return_value=machine()), redirect_stdout(out), redirect_stderr(err):
+        with (
+            patch("pairtrain.cli.inventory", return_value=machine()),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
             self.assertEqual(main(["system"]), 0)
         self.assertEqual(json.loads(out.getvalue()), machine())
         self.assertIn("4 physical cores", err.getvalue())
@@ -97,7 +101,10 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(parameters(plan["model"], 40), 118249)
         self.assertEqual(set(plan["memory"]), {"RAM"})
         cost = plan["memory"]["RAM"]
-        self.assertEqual(cost["components_bytes"]["weights, gradients and AdamW moments"], 16 * 118249)
+        self.assertEqual(
+            cost["components_bytes"]["weights, gradients and AdamW moments"],
+            16 * 118249,
+        )
         self.assertEqual(cost["required_bytes"], sum(cost["components_bytes"].values()))
         self.assertTrue(cost["fits"])
 
@@ -108,13 +115,24 @@ class MemoryTests(unittest.TestCase):
             check_memory(plan, info, "cuda")
         self.assertEqual(plan["preset"], "large")
         message = str(caught.exception)
-        for label in ["Insufficient RAM and VRAM", "AdamW", "attention", "15%", "GPU 0",
-                      "RAM shortfall", "VRAM shortfall", "512.00 MiB", "256.00 MiB"]:
+        for label in [
+            "Insufficient RAM and VRAM",
+            "AdamW",
+            "attention",
+            "15%",
+            "GPU 0",
+            "RAM shortfall",
+            "VRAM shortfall",
+            "512.00 MiB",
+            "256.00 MiB",
+        ]:
             self.assertIn(label, message)
         for cost in plan["memory"].values():
             self.assertFalse(cost["fits"])
             self.assertEqual(cost["budget_bytes"], cost["available_bytes"] * 85 // 100)
-            self.assertEqual(cost["shortfall_bytes"], cost["required_bytes"] - cost["budget_bytes"])
+            self.assertEqual(
+                cost["shortfall_bytes"], cost["required_bytes"] - cost["budget_bytes"]
+            )
             self.assertIn(f"{cost['shortfall_bytes']:,} bytes", message)
 
     def test_vram_on_selected_gpu_only_and_no_changes_to_preset(self):
@@ -173,10 +191,21 @@ class MemoryTests(unittest.TestCase):
     def test_plan_only_refuses_excess_memory(self):
         out, err = io.StringIO(), io.StringIO()
         data = Path(__file__).resolve().parents[1] / "examples"
-        with patch("pairtrain.cli.system_info", return_value=machine(ram=64)), \
-                redirect_stdout(out), redirect_stderr(err):
-            status = main(["train", str(data / "tiny.en"), str(data / "tiny.de"),
-                           "--preset", "normal", "--plan-only"])
+        with (
+            patch("pairtrain.cli.system_info", return_value=machine(ram=64)),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            status = main(
+                [
+                    "train",
+                    str(data / "tiny.en"),
+                    str(data / "tiny.de"),
+                    "--preset",
+                    "normal",
+                    "--plan-only",
+                ]
+            )
         self.assertEqual(status, 2)
         self.assertFalse(out.getvalue())
         self.assertIn("RAM shortfall", err.getvalue())
@@ -184,8 +213,14 @@ class MemoryTests(unittest.TestCase):
     def test_training_gate_blocks_before_and_after_cuda_probe(self):
         args = SimpleNamespace(threads=4, device="cuda")
         for before, after, peak, expected_trials in (
-                (32, 32, 0, 0), (4096, 1024, 1000, 1), (4096, 4096, 3800, 1)):
-            with self.subTest(before=before, after=after, peak=peak), tempfile.TemporaryDirectory() as tmp:
+            (32, 32, 0, 0),
+            (4096, 1024, 1000, 1),
+            (4096, 4096, 3800, 1),
+        ):
+            with (
+                self.subTest(before=before, after=after, peak=peak),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
                 root = Path(tmp)
                 plan = resolve("demo", 10, {})
                 torch = Mock()
@@ -203,7 +238,9 @@ class MemoryTests(unittest.TestCase):
                 ):
                     prepare_plan(None, None, Report(), args, {}, root, None, torch)
                 self.assertEqual(probe.call_count, expected_trials)
-                self.assertFalse(json.loads((root / "plan.json").read_text())["admitted"])
+                self.assertFalse(
+                    json.loads((root / "plan.json").read_text())["admitted"]
+                )
                 self.assertFalse((root / "checkpoints").exists())
 
 

@@ -1,4 +1,5 @@
 """Bounded, line-aligned processing for parallel text and two-column TSV."""
+
 from __future__ import annotations
 
 import bz2
@@ -27,17 +28,34 @@ BATCH_ROWS = 4096
 BATCH_BYTES = 1024 * 1024
 DEMO_PAIRS = 2048
 DEMO_ROWS = 10_000
-DATA_ERRORS = (OSError, ValueError, RuntimeError, EOFError, sqlite3.Error, zipfile.BadZipFile,
-               lzma.LZMAError, zlib.error)
+DATA_ERRORS = (
+    OSError,
+    ValueError,
+    RuntimeError,
+    EOFError,
+    sqlite3.Error,
+    zipfile.BadZipFile,
+    lzma.LZMAError,
+    zlib.error,
+)
 COMPRESSION = {".gz": gzip.open, ".bz2": bz2.open, ".xz": lzma.open}
 LANG = re.compile(r"[a-zA-Z]{2,3}(?:[-_][a-zA-Z0-9]{2,8})*")
 UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ufdd0-\ufdef\ufffe\uffff]")
-PLANE_END = re.compile("[" + "".join(chr(plane * 65536 + offset)
-                                   for plane in range(1, 17) for offset in (65534, 65535)) + "]")
+PLANE_END = re.compile(
+    "["
+    + "".join(
+        chr(plane * 65536 + offset)
+        for plane in range(1, 17)
+        for offset in (65534, 65535)
+    )
+    + "]"
+)
 RESERVED = re.compile(r"<blank>|</?s>|<unk>|｟newline｠|⦅newline⦆")
 OTHER_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\0\0\xfe\xff")
 # SentencePiece's nmt_nfkc can turn lines made only of these characters into empty text.
-EMPTY_AFTER_NORMALIZATION = re.compile(r"[\s\u061c\u200b\u200c\u200e\u200f▁\ufeff\ufffd]+")
+EMPTY_AFTER_NORMALIZATION = re.compile(
+    r"[\s\u061c\u200b\u200c\u200e\u200f▁\ufeff\ufffd]+"
+)
 
 
 def language(path):
@@ -61,8 +79,11 @@ class Corpus:
 
     @property
     def files(self):
-        names = ([f"{self.paths[0]}!{m}" for m in self.members] if self.members
-                 else list(map(str, self.paths)))
+        names = (
+            [f"{self.paths[0]}!{m}" for m in self.members]
+            if self.members
+            else list(map(str, self.paths))
+        )
         files = {"source": names[0], "target": names[-1]}
         if len(names) == 1:
             files["pair"] = names[0]
@@ -79,10 +100,14 @@ class Corpus:
             paths = tuple(files)
             src, tgt = src or language(paths[0]), tgt or language(paths[1])
         else:
-            raise ValueError("Provide two files, one bilingual ZIP, --pairs PATH for two-column TSV, "
-                             "or --config PATH with [[sources]].")
-        if (not all(LANG.fullmatch(x or "") for x in (src, tgt))
-                or src.lower() == tgt.lower()):
+            raise ValueError(
+                "Provide two files, one bilingual ZIP, --pairs PATH for two-column TSV, "
+                "or --config PATH with [[sources]]."
+            )
+        if (
+            not all(LANG.fullmatch(x or "") for x in (src, tgt))
+            or src.lower() == tgt.lower()
+        ):
             raise ValueError("Specify distinct language codes, e.g. --from en --to de.")
         for path in paths:
             if not path.is_file():
@@ -100,7 +125,9 @@ class Corpus:
                         raise ValueError("ZIP contains duplicate language entries.")
                     matches.append((name, other))
             if len(matches) != 1:
-                raise ValueError(f"Expected one matching .{src} and .{tgt} file pair in ZIP.")
+                raise ValueError(
+                    f"Expected one matching .{src} and .{tgt} file pair in ZIP."
+                )
             return cls(paths, src, tgt, matches[0], weight)
         return cls(paths, src, tgt, weight=weight)
 
@@ -198,10 +225,16 @@ def _lines(stream, name, *, tsv=False):
         if first:
             if raw.startswith(OTHER_BOMS):
                 raise ValueError(f"{name}: expected UTF-8, found UTF-16/32 BOM")
-            if tsv and raw.count(b"\t") == 1 and raw.partition(b"\t")[2].startswith(OTHER_BOMS):
+            if (
+                tsv
+                and raw.count(b"\t") == 1
+                and raw.partition(b"\t")[2].startswith(OTHER_BOMS)
+            ):
                 raise ValueError(f"{name} target: expected UTF-8, found UTF-16/32 BOM")
             first = False
-        data = raw.removesuffix(b"\n").removesuffix(b"\r") if raw.endswith(b"\n") else raw
+        data = (
+            raw.removesuffix(b"\n").removesuffix(b"\r") if raw.endswith(b"\n") else raw
+        )
         if len(data) > MAX_BYTES:
             while raw and not raw.endswith(b"\n"):
                 raw = stream.readline(MAX_BYTES)
@@ -213,12 +246,15 @@ def _lines(stream, name, *, tsv=False):
 @lru_cache(maxsize=4096)
 def normal_char(c):
     category = ud.category(c)
-    return (category[0] in "LMNP" or category in {"Zs", "Sc", "Sm"}
-            or c in "\u200c\u200d")
+    return (
+        category[0] in "LMNP" or category in {"Zs", "Sc", "Sm"} or c in "\u200c\u200d"
+    )
 
 
 # Skip per-character Python calls for allowed Latin-1 characters.
-UNUSUAL = re.compile("[^" + re.escape("".join(chr(i) for i in range(256) if normal_char(chr(i)))) + "]")
+UNUSUAL = re.compile(
+    "[^" + re.escape("".join(chr(i) for i in range(256) if normal_char(chr(i)))) + "]"
+)
 
 
 def _decode(raw, row, side, filters):
@@ -243,7 +279,14 @@ def _decode(raw, row, side, filters):
         return "reserved_token", side, ""
     if filters.normal:
         allowed = filters.allow_src if side == "source" else filters.allow_tgt
-        bad = next((m[0] for m in UNUSUAL.finditer(text) if m[0] not in allowed and not normal_char(m[0])), None)
+        bad = next(
+            (
+                m[0]
+                for m in UNUSUAL.finditer(text)
+                if m[0] not in allowed and not normal_char(m[0])
+            ),
+            None,
+        )
         if bad:
             return "character_filter", side, f"U+{ord(bad):04X}"
     if not text.isascii() and EMPTY_AFTER_NORMALIZATION.fullmatch(text):
@@ -308,7 +351,9 @@ def _validate_batch(batch, filters, start):
 
 def _process_pool(max_workers):
     # Avoid forking an initialized training runtime or needing a forkserver socket.
-    return futures.ProcessPoolExecutor(max_workers, mp_context=multiprocessing.get_context("spawn"))
+    return futures.ProcessPoolExecutor(
+        max_workers, mp_context=multiprocessing.get_context("spawn")
+    )
 
 
 def _validated(rows, missing, filters, threads, workers, demo, report):
@@ -354,21 +399,35 @@ def _source_rows(corpora, filters, report, threads, workers, demo, max_rows):
                 rows = zip_longest(*_streams(corpus, inputs), fillvalue=missing)
                 if max_rows:
                     rows = islice(rows, max_rows - report.rows)
-                validated = _validated(rows, missing, filters, threads, workers, demo, report)
+                validated = _validated(
+                    rows, missing, filters, threads, workers, demo, report
+                )
                 inputs.callback(validated.close)
                 for row, result in enumerate(validated, 1):
                     report.rows += 1
                     report.sources[index].rows = row
                     if not result:
-                        raise ValueError(f"Unmatched row {row}: input files have different line counts.")
+                        raise ValueError(
+                            f"Unmatched row {row}: input files have different line counts."
+                        )
                     yield index, row, result
         except DATA_ERRORS as exc:
             names = ", ".join(map(str, corpus.paths))
             raise ValueError(f"sources[{index + 1}] ({names}): {exc}") from exc
 
 
-def scan_sources(corpora, filters, report, *, demo=False, temp_dir=None, threads=1, max_rows=None,
-                 progress=False, executor=_process_pool):
+def scan_sources(
+    corpora,
+    filters,
+    report,
+    *,
+    demo=False,
+    temp_dir=None,
+    threads=1,
+    max_rows=None,
+    progress=False,
+    executor=_process_pool,
+):
     """Scan in declaration order. Only the worker pool, limits and duplicate index span sources."""
     if threads < 1 or (max_rows is not None and max_rows < 1):
         raise ValueError("--threads and --max-rows must be positive.")
@@ -377,22 +436,32 @@ def scan_sources(corpora, filters, report, *, demo=False, temp_dir=None, threads
         max_rows = min(max_rows or DEMO_ROWS, DEMO_ROWS)
     report.sources = [SourceReport(c.files, c.weight) for c in corpora]
     with ExitStack() as stack:
-        workers = stack.enter_context(executor(max_workers=threads)) if threads > 1 else None
+        workers = (
+            stack.enter_context(executor(max_workers=threads)) if threads > 1 else None
+        )
         if filters.deduplicate:
             temp = stack.enter_context(tempfile.TemporaryDirectory(dir=temp_dir))
             seen = sqlite3.connect(Path(temp) / "pairs.db")
             stack.callback(seen.close)
             seen.execute("PRAGMA journal_mode=OFF")
-            seen.execute("CREATE TABLE pairs (a TEXT, b TEXT, PRIMARY KEY(a,b)) WITHOUT ROWID")
+            seen.execute(
+                "CREATE TABLE pairs (a TEXT, b TEXT, PRIMARY KEY(a,b)) WITHOUT ROWID"
+            )
 
         start = last = time.monotonic()
-        records = _source_rows(corpora, filters, report, threads, workers, demo, max_rows)
+        records = _source_rows(
+            corpora, filters, report, threads, workers, demo, max_rows
+        )
         stack.callback(records.close)
         for index, row, result in records:
             if len(result) == 3:
                 report.reject(row, *result, source_index=index)
-            elif filters.deduplicate and not seen.execute(
-                    "INSERT OR IGNORE INTO pairs VALUES (?,?)", result).rowcount:
+            elif (
+                filters.deduplicate
+                and not seen.execute(
+                    "INSERT OR IGNORE INTO pairs VALUES (?,?)", result
+                ).rowcount
+            ):
                 report.reject(row, "duplicate", source_index=index)
             else:
                 report.kept += 1
@@ -405,8 +474,11 @@ def scan_sources(corpora, filters, report, *, demo=False, temp_dir=None, threads
                 now = time.monotonic()
                 if now - last >= 30:
                     rate = report.rows / (now - start)
-                    print(f"Checked {report.rows:,} pairs, kept {report.kept:,} ({rate:,.0f} rows/s)",
-                          file=sys.stderr, flush=True)
+                    print(
+                        f"Checked {report.rows:,} pairs, kept {report.kept:,} ({rate:,.0f} rows/s)",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     last = now
 
 
